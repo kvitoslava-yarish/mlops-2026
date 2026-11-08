@@ -4,7 +4,7 @@ Course project for KSE "Introduction to MLOps and ML System Design" (2026). The 
 
 **Status:** Lab 3. A retrieval + LLM component over Telegram posts (Air Force and a Kyiv monitoring channel): DVC-versioned corpus, pgvector index, Gemini with versioned prompts, a hand-reviewed evaluation set and five tracked runs ([§7](#7-lab-3-llm-over-air-force-and-kyiv-monitor-posts)). Lab 2: raw data versioned with DVC on MinIO, a monthly Airflow ETL with a quality gate, an Airflow DAG that archives the alerts.in.ua history twice a month, feature tables (v3), rule baselines vs trained models on a time split, MLflow tracking and registry with lineage, one-command reproduction. History runs 2022-03 … 2026-08 (official file) plus 2026-10 from the API, the first month of the red/yellow alert system. Runs locally with Docker Compose; built and tested on Apple Silicon.
 
-**Not built yet:** the live poller, the `forecast_6h` DAG and the API (Lab 4); continuous Telegram ingestion, the Telegram features for M1/M2 and M3 (next). The full picture, built and planned, with every schedule: [docs/diagrams/kyiv_alerts_system.excalidraw](docs/diagrams/kyiv_alerts_system.excalidraw) (open in excalidraw.com or the VS Code Excalidraw extension).
+**Not built yet:** the live poller, the `forecast_6h` DAG and the API (Lab 4), including the real-time Telegram feed for M2; the Telegram features for M1/M2 and M3 (next).
 
 ## Problem
 
@@ -383,6 +383,24 @@ flowchart LR
 
 All settings are in [configs/rag.yaml](configs/rag.yaml); the prompts are versioned files in [prompts/](prompts/) and their sha256 is a tag on every run (`prompt_answer_sha256` = `1af0377f2374…`, `prompt_baseline_sha256` = `51fa64296329…`).
 
+### Ingestion: DAG `ingest_telegram`
+
+The corpus above is a frozen DVC snapshot (the evaluation runs on it). New posts arrive through the DAG [ingest_telegram](dags/ingest_telegram.py), at **03:45 / 09:45 / 15:45 / 21:45 Kyiv**: 15 minutes before each M1 issue time, so a forecast sees every post up to its issue time. A faster cadence would not help M1 (it runs 4× a day) and would still be too slow for M2, which needs posts within seconds of an alert start; that is the Lab 4 poller, writing to the same table.
+
+| Task | Does | Writes |
+|---|---|---|
+| `fetch` | per channel, the posts after the last stored id (first run: from 2026-10-24, the end of the DVC corpus); a first page with no parsable post fails the task (markup change) | lake `raw/telegram/<channel>/<date>/<fetch time>.jsonl`, immutable |
+| `load` | inserts the raw files' posts; a post already stored is skipped, so the first-seen text is kept (an edit made after a forecast cannot leak into its features) and reruns are safe | `telegram.posts` |
+| `index` | embeds only the posts the index does not have (e5-small, same library versions as `uv.lock`) | `rag.chunks_e5_small` |
+| `check` | newest post per channel younger than its limit: kpszsu 6 h, smolii_ukraine 18 h (longest silences Jul–Oct: 2.6 h and 10.2 h) | fails the run if stale |
+
+First runs (2026-11-08): the back-fill loaded **7,693 posts** (kpszsu 4,394, smolii_ukraine 3,299; 2026-10-24 … 2026-11-08) in 10.7 min (fetch 438 s, embedding 197 s); the next run found 9 new posts and took 18 s. `make index` now rebuilds from the DVC corpus and then adds everything in `telegram.posts`, so a rebuild never drops ingested posts. The evaluation is unaffected: its windows end on 2026-10-22.
+
+```bash
+make ingest-telegram   # run the DAG now and wait (it also unpauses it)
+make tg-posts          # posts per channel, newest post, hours since
+```
+
 ### Evaluation set
 
 - **Windows** ([data/eval/windows.csv](data/eval/windows.csv), `make eval-windows`, seed 7): 40 times *t* between 2026-07-24 and 2026-10-22: 15 just before a Kyiv alert started, 10 just after an Air Force post about a nationwide threat (MiG-31K, strategic aviation, massive attack), 15 quiet times with no Kyiv alert within 3 h before / 2 h after. Each has a Ukrainian question paraphrased from 12 templates; a test checks that no question shares 4 consecutive words with a post in its window.
@@ -421,6 +439,7 @@ make llm-rule llm-baseline rag-eval-all   # 5 MLflow runs; needs GEMINI_API_KEY 
 ```
 dags/alerts_etl.py                 Airflow DAG, monthly batch (thin wrapper over kyiv_alerts.etl.pipeline)
 dags/fetch_alerts_in_ua.py         Airflow DAG, archives the alerts.in.ua history on the 1st and 15th
+dags/ingest_telegram.py            Airflow DAG, new Telegram posts 4× a day → lake, telegram.posts, pgvector
 src/kyiv_alerts/
   config.py, batch.py, storage.py  shared basics: settings, the monthly batch, MinIO access
   sources/                         upstream sources (pinned dataset, alerts.in.ua, Telegram preview)
@@ -438,7 +457,6 @@ docker/, docker-compose.yml        local stack (Airflow, MLflow images, Postgres
 data/raw.dvc, data/features.dvc,   data versions (contents live in the DVC remote)
   data/api.dvc, data/corpus.dvc
 docs/design.md                     design document
-docs/diagrams/                     system diagram (Excalidraw): sources, jobs, models, schedules
 tests/                             unit tests (no Docker needed): make test
 ```
 

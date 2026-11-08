@@ -65,7 +65,7 @@ Why pinball is the main metric: "P90 by hour of day" is shorter (133 min) but ke
 
 | # | Requirement |
 |---|---|
-| F1 | Inputs: finished alert intervals (all oblasts), active alerts (poll 20 s), Air Force Telegram posts (scrape 2 min) |
+| F1 | Inputs: finished alert intervals (all oblasts), active alerts (poll 20 s), Telegram posts of @kpszsu and @smolii_ukraine (batch 4× a day before each M1 run; real-time feed for M2 in Lab 4) |
 | F2 | M1 + M3 at 04:00, 10:00, 16:00 and 22:00: 6 × {P(start), risk band, P(type \| alert)} + window summary |
 | F3 | M2 at each Kyiv alert start: P50, P90, threat type used |
 | F4 | Read API: `GET /v1/forecast/latest`, `/v1/alert/current`, `/v1/health`. Internal: `POST /v1/predict/duration` (poller only) |
@@ -76,7 +76,7 @@ Why pinball is the main metric: "P90 by hour of day" is shorter (133 min) but ke
 
 | Category | Requirement |
 |---|---|
-| Freshness | M1 ≤ 5 min after issue; alert state ≤ 30 s; Telegram ≤ 5 min; labels daily (monitoring), monthly (training) |
+| Freshness | M1 ≤ 5 min after issue; alert state ≤ 30 s; Telegram: ≤ 15 min old at each M1 issue time (batch), ≤ 60 s for M2 (Lab 4 poller); labels daily (monitoring), monthly (training) |
 | Latency, throughput | API p95 ≤ 200 ms; M2 ≤ 60 s p95; ≤ 10 req/s **A**; live feed (Ubilling proxy) 1 request / 20 s (limit 2 req/s); alerts.in.ua history ≤ 8 req/min (hard limit 12) |
 | Availability, fallback | 99%/month on Minikube **A**; baseline fallback; live feed down or stale > 2 min → backup source `ual`, else M2 `degraded` |
 | Reproducibility | model ↔ DVC data version + git commit + params in MLflow; same inputs → same metrics (fixed seeds); `uv.lock` |
@@ -329,7 +329,7 @@ flowchart LR
     vad -- "raw alert history (bootstrap CSV)" --> sys
     aiu -- "raw data: active alerts every 20 s" --> sys
     aiu -- "labels: finished alerts (monthly)" --> sys
-    tg -- "raw data: posts every 2 min" --> sys
+    tg -- "raw data: posts 4× a day (M1), live for M2 (Lab 4)" --> sys
     sys -- "predictions: 6-h start risk + type, duration P50/P90" --> cli
     sys -- "alerts: drift, staleness, failures" --> onc
     onc -. "promotion approval, override" .-> sys
@@ -399,11 +399,14 @@ flowchart LR
         kp["t.me/s/kpszsu"]
         sm["t.me/s/smolii_ukraine"]
     end
-    scr["make corpus<br/>kyiv_alerts.sources.telegram"]
+    scr["make corpus (one-off snapshot)<br/>kyiv_alerts.sources.telegram"]
+    dag["DAG ingest_telegram<br/>03:45 / 09:45 / 15:45 / 21:45 Kyiv<br/>fetch → load → index · check"]
+    lake[("MinIO lake<br/>raw/telegram/channel/date/*.jsonl")]
+    posts["telegram.posts<br/>first-seen text"]
     dvc[("version point: data/corpus.dvc<br/>40,858 posts · MinIO bucket dvc")]
     idx["make index MODEL=key<br/>kyiv_alerts.llm.index<br/>500-char chunks · sentence-transformers (CPU)"]
     subgraph PG["PostgreSQL 16 + pgvector 0.8.7 · database warehouse"]
-        tab["rag.chunks_e5_small · rag.chunks_e5_base · rag.chunks_minilm<br/>41,306 chunks each · btree posted_at"]
+        tab["rag.chunks_e5_small · rag.chunks_e5_base · rag.chunks_minilm<br/>41,306 corpus chunks each (+ ingested in e5_small) · btree posted_at"]
     end
     cfg["configs/rag.yaml<br/>window 3 h · top_k 8 · encoder · LLM · prices"]
     q["question + time t"]
@@ -415,6 +418,10 @@ flowchart LR
     kp --> scr
     sm --> scr
     scr --> dvc -- "dvc pull" --> idx --> tab
+    kp --> dag
+    sm --> dag
+    dag --> lake --> posts
+    posts -- "new posts only" --> tab
     q --> ret
     tab --> ret
     cfg -.-> idx
@@ -456,7 +463,7 @@ flowchart LR
         tg["Telegram @kpszsu<br/>Air Force posts"]
     end
     subgraph laptop["Laptop · Minikube — scheduled (batch) side"]
-        af["<b>Apache Airflow 3.3.1</b><br/>DAGs: alerts_etl, fetch_alerts_in_ua (Lab 2),<br/>ingest_telegram (Lab 3), forecast_6h (Lab 4)<br/><i>AWS: MWAA</i>"]
+        af["<b>Apache Airflow 3.3.1</b><br/>DAGs: alerts_etl, fetch_alerts_in_ua (Lab 2),<br/>ingest_telegram (built), forecast_6h (Lab 4)<br/><i>AWS: MWAA</i>"]
         minio[("<b>MinIO</b> pgsty/silo<br/>buckets dvc · lake · mlflow<br/><i>AWS: S3</i>")]
         dvc["<b>DVC 3.67.1</b><br/>data versions<br/><i>AWS: S3 remote</i>"]
         mlf["<b>MLflow 3.16.1</b><br/>runs + model registry<br/><i>AWS: SageMaker with MLflow</i>"]
@@ -464,7 +471,7 @@ flowchart LR
     end
     gh -- "history CSV, once" --> af
     aiu -- "finished alerts, monthly" --> af
-    tg -- "new posts, every 2 min" --> af
+    tg -- "new posts, 03:45 / 09:45 / 15:45 / 21:45" --> af
     af -- "1 writes raw files and features" --> minio
     dvc -- "2 snapshots raw/ and features/<br/>as a data version" --> minio
     af -- "3 trains models, logs params,<br/>metrics, data version" --> mlf
@@ -619,7 +626,7 @@ Retrieval makes each answer ~4× cheaper and shorter-tailed. A local model would
 | Vadimkin dataset (upstream) | no SLA; files pinned by commit (`58ee75b` official, `346bcff` volunteer) and by DVC hash; columns `oblast, raion, hromada, level, started_at, finished_at, source` (official) / `region, started_at, finished_at, naive` (volunteer), UTC. A schema change fails `validate`; a stale or coarser file fails `quality_check` |
 | alerts.in.ua (upstream) | token; ≤ 8 req/min (hard limit 12), history 2/min → 25 oblasts take ~13 min; `month_ago` covers only the last 30 days, so the DAG `fetch_alerts_in_ua` runs on the 1st and 15th (gaps ≤ 17 days) and keeps every response as fetched; a month is built from the fetches whose window overlaps it (latest version of each alert id wins). Raion-level alerts name the raion in `location_title` (`location_raion` is empty) |
 | Ubilling live feed (upstream, Lab 4) | unofficial, no SLA or terms; ≤ 2 req/s; `source` pinned to `aiu` (the unnamed `default` can switch provider); `cachedat` checked; schema change → quality gate fails |
-| Telegram web preview (upstream) | no contract or SLA; `t.me/s/<channel>?before=<id>` returns 20 posts of HTML, scraped at ≤ 1.25 req/s with a descriptive User-Agent; post id `<channel>/<id>` is stable; markup change → the parser returns 0 posts (smoke test) |
+| Telegram web preview (upstream) | DAG `ingest_telegram` 4× a day, incremental by last stored id; no contract or SLA; `t.me/s/<channel>?before=<id>` returns 20 posts of HTML, scraped at ≤ 1.25 req/s with a descriptive User-Agent; post id `<channel>/<id>` is stable; markup change → the parser returns 0 posts (smoke test) |
 | Gemini API (upstream, Lab 3) | Google GenAI SDK, paid tier; `GEMINI_API_KEY`; model id pinned (`gemini-3.8-flash`), price pinned with an expiry date in `configs/rag.yaml`; structured output by response schema; errors recorded per call, never raised mid-evaluation |
 | Feature tables (internal) | `features.m1_hourly`, `features.m2_alert`, keyed by time + `feature_version`; a new version is added alongside, never overwrites; training reads the DVC snapshot, serving (Lab 4) the same tables |
 | Model registry (internal → Lab 4) | names `kyiv-m1-start-risk`, `kyiv-m2-duration`; Lab 4 loads `models:/<name>@champion`; every version is tagged `data_version` and `git_commit`; clients set `MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false` |
@@ -713,6 +720,7 @@ Retrieval makes each answer ~4× cheaper and shorter-tailed. A local model would
 
 - **Lab 2 (done):** DVC-versioned raw data on MinIO; `alerts_etl` monthly DAG with idempotent loads and a quality gate; feature tables with `feature_version`; M1 and M2 rule baselines vs GBMs on a time split; MLflow with lineage tags, registry and `champion` alias; one-command reproduction; M1 6-h forecast with monthly refits and per-lead metrics; M2 monotonic constraints; alerts.in.ua history archived by a DAG; two-level (red/yellow) alert regime from 2026-10.
 - **Lab 3 (done):** Telegram corpus (@kpszsu + @smolii_ukraine, 40,858 posts) under DVC; pgvector index per encoder; retrieval + Gemini Flash answering "what currently threatens Kyiv?" with versioned prompts; 40-window evaluation set with hand-reviewed labels; rule and no-retrieval baselines; three encoders compared in MLflow with tokens, cost and p50 / p95.
-- **Next (between Lab 3 and 4):** DAG `ingest_telegram` (both channels every few minutes → lake + incremental index); Kyiv-relevant post counts as M1/M2 features, compared in Brier per lead; M3 on alert levels + post types.
+- **Done after Lab 3:** DAG `ingest_telegram`, 4× a day 15 min before each M1 issue time: new posts of both channels → immutable lake files → `telegram.posts` (first-seen text) → incremental pgvector update; per-channel freshness check. Back-fill 2026-10-24 … 2026-11-08: 7,693 posts in 10.7 min.
+- **Next:** real-time Telegram reads for M2 inside the Lab 4 poller (same table); Kyiv-relevant post counts as M1/M2 features, compared in Brier per lead; M3 on alert levels + post types.
 - **Lab 4:** API + poller on Minikube with probes; forecast DAG; Evidently / Prometheus / Grafana; replayed drifts (raion switch, 2025 long nights, source switch) reach on-call.
 - **Lab 5:** agent with tools (active alerts, forecast, duration, post search); traced, ten-task evaluation.
