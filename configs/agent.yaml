@@ -1,0 +1,29 @@
+# Lab 5 agent. Same provider, model id and price table as configs/rag.yaml; every value is
+# logged on each evaluation run.
+llm:
+  model: gemini-3.8-flash
+  temperature: 0.0            # evaluation runs 1-2
+  serving_temperature: 0.7    # evaluation run 3: what a deployed assistant would use
+  max_output_tokens: 1024
+  thinking_budget: 0
+  price_usd_per_1m: {input: 0.75, output: 3.75}
+
+prompt: prompts/agent_v1.md
+
+# Allowlist: the loop executes only these; any other name the model emits is refused by code.
+tools: [retrieve, get_alert_features, predict_duration]
+
+budget:
+  # Longest planned task = get_alert_features -> predict_duration -> retrieve -> answer:
+  # 4 model turns. +2 turns allow one retry of a failed tool and a final answer after it.
+  max_steps: 6
+  max_tool_calls: 6
+  tool_timeout_s: 20
+
+services:                     # make k8s-forward exposes both on localhost
+  ml_api: http://localhost:8000
+  llm_api: http://localhost:8001
+
+eval:
+  tasks: data/agent_eval/tasks.yaml
+  traces_dir: traces

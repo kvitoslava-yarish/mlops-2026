@@ -14,7 +14,7 @@ ALIAS    ?= champion
         row-counts snapshot train reproduce api-smoke corpus index index-all eval-windows \
         eval-prelabel llm-rule llm-baseline rag-eval rag-eval-all ingest-telegram tg-posts \
         k8s-up k8s-images k8s-deploy k8s-status k8s-forward k8s-down promote replay drift-now \
-        forecast-6h
+        forecast-6h agent-ask agent-eval
 
 ## --- environment ----------------------------------------------------------
 setup:            ## pinned Python env from uv.lock
@@ -156,3 +156,8 @@ drift-now:        ## run the drift CronJob once, now
 forecast-6h:      ## run DAG forecast_6h now (scheduled 04/10/16/22 Kyiv) and wait
 	scripts/airflow_trigger.sh forecast_6h
 
+agent-ask:        ## one agent question: make agent-ask Q="Скільки триватиме тривога?" (needs k8s-forward)
+	uv run python -m kyiv_alerts.agent "$(Q)"
+
+agent-eval:       ## agent eval: 2 runs at temperature 0 + 1 at serving temperature (needs k8s-forward)
+	uv run python -m kyiv_alerts.agent.evaluate $(if $(RUNS),--runs $(RUNS)) $(if $(TASKS),--tasks $(TASKS))
