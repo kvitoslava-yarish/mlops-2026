@@ -110,7 +110,7 @@ services:
       - server
       - --host=0.0.0.0
       - --port=5000
-      - --workers=2
+      - --workers=1   # one worker is enough locally (2 used ~2 GB); serving uses the cluster MLflow
       - --backend-store-uri=postgresql://mlflow:${MLFLOW_DB_PASSWORD}@postgres:5432/mlflow
       - --artifacts-destination=s3://mlflow/
       - --serve-artifacts
