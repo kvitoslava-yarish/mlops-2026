@@ -8,7 +8,7 @@ llm:
   thinking_budget: 0
   price_usd_per_1m: {input: 0.75, output: 3.75}
 
-prompt: prompts/agent_v1.md
+prompt: prompts/agent_v2.md   # v1: looped on retrieve in a mixed window (README §9)
 
 # Allowlist: the loop executes only these; any other name the model emits is refused by code.
 tools: [retrieve, get_alert_features, predict_duration]

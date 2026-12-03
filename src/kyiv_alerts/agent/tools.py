@@ -1,5 +1,5 @@
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pandas as pd
 import requests
@@ -35,6 +35,12 @@ DECLARATIONS = {
 
 
 SNAP_S = 600
+LIVE_CLOCK = timedelta(minutes=10)
+
+
+def _utc(ts: str) -> datetime:
+    t = pd.Timestamp(ts)
+    return (t.tz_localize(UTC) if t.tzinfo is None else t.tz_convert(UTC)).to_pydatetime()
 
 
 class TransientToolError(RuntimeError):
@@ -64,8 +70,13 @@ class Tools:
                   "text": " ".join(p["text"].split())[:300]} for p in out["posts"]]  # fmt: skip
         return {"t": out["t"], "window_hours": out["window_hours"], "posts": posts}
 
+    def clock(self) -> datetime:
+        return _utc(self.now) if self.now else datetime.now(UTC)
+
     def get_alert_features(self, alert_start: str) -> dict:
-        if alert_start.strip().lower() == "now":
+        clock = self.clock()
+        live = abs(datetime.now(UTC) - clock) <= LIVE_CLOCK
+        if alert_start.strip().lower() == "now" and live:
             from kyiv_alerts.serving import online
 
             row = online.read("alert_start_state")
@@ -75,24 +86,28 @@ class Tools:
         from kyiv_alerts.etl import warehouse
         from kyiv_alerts.serving.poller import history
 
-        t = pd.Timestamp(alert_start)
-        t = (t.tz_localize(UTC) if t.tzinfo is None else t.tz_convert(UTC)).to_pydatetime()
-        if t > datetime.now(UTC):
-            return {"error": "alert_start is in the future"}
+        # the agent's clock bounds what it may see: an evaluation clock in the past must not
+        # read today's online store, nor an alert that starts after it
+        t = clock if alert_start.strip().lower() == "now" else _utc(alert_start)
+        if t > clock:
+            return {"error": f"alert_start is after the current time {clock.isoformat()}"}
         conn = warehouse.connect(get_settings().warehouse_dsn)
         try:
-            h = history(conn, t)
+            h = history(conn, clock)
         finally:
             conn.close()
-        # people say "23:54"; the alert started 23:54:34 and 34 s change the 5-min counts
-        start, note = (
-            int(t.timestamp()),
-            "no recorded Kyiv alert near this time: as of the time given",
-        )
-        near = h.kyiv_start[abs(h.kyiv_start - start) <= SNAP_S]
-        if near.size:
-            start = int(near[abs(near - start).argmin()])
-            note = "matched the recorded Kyiv alert start"
+        ts = int(t.timestamp())
+        if alert_start.strip().lower() == "now":  # the Kyiv alert in progress at the clock
+            on = (h.kyiv_start <= ts) & (h.kyiv_end > ts)
+            if not on.any():
+                return {"error": f"no Kyiv alert in progress at {clock.isoformat()}"}
+            start, note = int(h.kyiv_start[on][-1]), "the Kyiv alert in progress at the clock"
+        else:  # people say "23:54"; the alert started 23:54:34 and 34 s change the 5-min counts
+            start, note = ts, "no recorded Kyiv alert near this time: as of it"
+            near = h.kyiv_start[abs(h.kyiv_start - ts) <= SNAP_S]
+            if near.size:
+                start = int(near[abs(near - ts).argmin()])
+                note = "matched the recorded Kyiv alert start"
         row = m2_row(h, start)
         return {"source": "alert history as of alert_start", "note": note,
                 "alert_start": datetime.fromtimestamp(start, UTC).isoformat(),

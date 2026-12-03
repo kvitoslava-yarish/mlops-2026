@@ -61,7 +61,7 @@ def run_checks(task: dict, trace: Trace) -> dict[str, bool]:
         elif c == "start_arg_utc":
             args = [s.input for s in trace.steps if s.name == "get_alert_features"]
             want = _utc(task["alert_start"])
-            out[c] = any(abs(_utc(a["alert_start"]) - want) <= pd.Timedelta(minutes=1)
+            out[c] = any(abs((_utc(a["alert_start"]) - want).total_seconds()) <= 60
                          for a in args)  # fmt: skip
         elif c == "threat_matches":
             out[c] = p.get("threat_type") == task["threat"]

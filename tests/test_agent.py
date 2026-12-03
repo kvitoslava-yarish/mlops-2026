@@ -123,3 +123,28 @@ def test_checks_threat_and_grounding():
             "checks": ["threat_matches", "post_ids_grounded"]}  # fmt: skip
     assert run_checks(task, trace) == {"stop": True, "tools": True, "threat_matches": True,
                                        "post_ids_grounded": False}  # fmt: skip
+
+
+def test_alert_features_bounded_by_the_agent_clock(cfg, monkeypatch):
+    import pandas as pd
+
+    from kyiv_alerts.etl import warehouse
+    from kyiv_alerts.features import AlertHistory
+    from kyiv_alerts.serving import online, poller
+    from kyiv_alerts.sources.dataset import KYIV
+
+    ep = pd.DataFrame({"oblast": [KYIV, KYIV],
+                       "started_at": pd.to_datetime(["2026-07-29T20:00Z", "2026-07-29T22:08Z"]),
+                       "finished_at": pd.to_datetime(["2026-07-29T20:30Z", "2026-07-30T01:00Z"]),
+                       "end_is_guess": [False, False]})  # fmt: skip
+    monkeypatch.setattr(warehouse, "connect", lambda dsn: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(poller, "history", lambda conn, now: AlertHistory(ep))
+    monkeypatch.setattr(online, "read", lambda view: pytest.fail("live store read"))
+    tools = Tools(cfg, session=object())
+    tools.now = "2026-07-30T00:09:00Z"
+    out = tools.get_alert_features("now")  # the alert in progress at the clock, not today's
+    assert out["alert_start"].startswith("2026-07-29T22:08")
+    assert out["features"]["min_since_prev_kyiv_end"] == pytest.approx(98.0)
+    assert "after the current time" in tools.get_alert_features("2026-07-30T05:00Z")["error"]
+    tools.now = "2026-07-29T21:00:00Z"
+    assert "no Kyiv alert in progress" in tools.get_alert_features("now")["error"]
