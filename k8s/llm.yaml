@@ -33,10 +33,15 @@ spec:
             httpGet: {path: /health/ready, port: http}
             periodSeconds: 10
             failureThreshold: 2
+          startupProbe:     # torch import + uvicorn start; readiness then waits for encoder + index
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
           livenessProbe:
             httpGet: {path: /health/live, port: http}
-            initialDelaySeconds: 20
             periodSeconds: 15
+            timeoutSeconds: 3
           resources:
             requests: {cpu: 200m, memory: 768Mi}
             limits: {memory: 1536Mi}

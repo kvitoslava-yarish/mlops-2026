@@ -27,6 +27,9 @@ spec:
               --allowed-hosts "mlflow,mlflow:5000,mlflow.kyiv-alerts,mlflow.kyiv-alerts:5000,mlflow.kyiv-alerts.svc.cluster.local:5000,localhost:*,127.0.0.1:*"
           env:
             - {name: MLFLOW_S3_ENDPOINT_URL, value: "http://minio:9000"}
+            # MLflow 3.16 otherwise forks ~6 huey/job-runner processes (~220 MB each) for GenAI
+            # scorer jobs we do not use: 1.6 GB instead of ~0.5 GB, OOMKilled at the 1 Gi limit
+            - {name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION, value: "false"}
             - name: MLFLOW_BACKEND_URI
               valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: MLFLOW_BACKEND_URI}}
             - name: AWS_ACCESS_KEY_ID
@@ -35,13 +38,19 @@ spec:
               valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: AWS_SECRET_ACCESS_KEY}}
           ports:
             - {name: http, containerPort: 5000}
+          startupProbe:     # gunicorn + DB migrations check take ~30 s on a busy node
+            httpGet: {path: /health, port: http, httpHeaders: [{name: Host, value: "mlflow:5000"}]}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
           readinessProbe:
             httpGet: {path: /health, port: http, httpHeaders: [{name: Host, value: "mlflow:5000"}]}
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet: {path: /health, port: http, httpHeaders: [{name: Host, value: "mlflow:5000"}]}
-            initialDelaySeconds: 30
             periodSeconds: 20
+            timeoutSeconds: 5
           resources:
             requests: {cpu: 100m, memory: 384Mi}
             limits: {memory: 1Gi}

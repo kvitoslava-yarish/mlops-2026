@@ -510,7 +510,7 @@
   {
    "type": "timeseries",
    "title": "p95 latency",
-   "description": "Alert: API p95 > 200 ms for 10 min.",
+   "description": "Alert: API p95 > 500 ms for 10 min (M2 alone takes ~0.2 s).",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"

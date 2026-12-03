@@ -12,7 +12,9 @@ ALIAS    ?= champion
 
 .PHONY: setup lint test env up down nuke ps logs data data-seed run backfill bad-batch \
         row-counts snapshot train reproduce api-smoke corpus index index-all eval-windows \
-        eval-prelabel llm-rule llm-baseline rag-eval rag-eval-all ingest-telegram tg-posts
+        eval-prelabel llm-rule llm-baseline rag-eval rag-eval-all ingest-telegram tg-posts \
+        k8s-up k8s-images k8s-deploy k8s-status k8s-forward k8s-down promote replay drift-now \
+        forecast-6h
 
 ## --- environment ----------------------------------------------------------
 setup:            ## pinned Python env from uv.lock
@@ -122,3 +124,35 @@ ingest-telegram:  ## run DAG ingest_telegram now (scheduled 03:45/09:45/15:45/21
 tg-posts:         ## ingested Telegram posts per channel: count, newest post, hours since
 	docker compose exec -T postgres psql -U warehouse -d warehouse -c \
 	  "SELECT channel, count(*), max(posted_at) AS newest, round(extract(epoch FROM now() - max(posted_at)) / 3600, 1) AS hours_ago FROM telegram.posts GROUP BY channel"
+
+## --- Lab 4: serving on Minikube, monitoring ---------------------------------------------
+k8s-up:           ## one command from a clean clone: platform, registry, Minikube, images, deploy, smoke
+	scripts/bringup.sh
+
+k8s-images:       ## build kyiv-alerts-{api,llm,jobs} in Minikube, tag = git commit (ALLOW_DIRTY=1 to override)
+	scripts/k8s_images.sh
+
+k8s-deploy:       ## deploy k8s/ with image tag TAG (default: current commit)
+	scripts/k8s_deploy.sh $(or $(TAG),$(shell git rev-parse --short HEAD))
+
+k8s-status:
+	kubectl -n kyiv-alerts get pods,svc
+
+k8s-forward:      ## localhost: API 8000, LLM 8001, Grafana 3000, Prometheus 9090, Alertmanager 9093, MLflow 5002
+	scripts/k8s_forward.sh
+
+k8s-down:         ## stop the cluster (state kept)
+	minikube stop
+
+promote:          ## move an alias: make promote MODEL=kyiv-m2-duration VERSION=8 [ALIAS=champion]
+	uv run python -m kyiv_alerts.training.promote --model $(MODEL) --version $(VERSION) --alias $(ALIAS)
+
+replay:           ## hold-out alerts through /v1/predict/duration: 2 clean windows, then 2 shifted (160 rows each)
+	uv run python -m kyiv_alerts.monitoring.replay --api http://localhost:8000
+
+drift-now:        ## run the drift CronJob once, now
+	kubectl -n kyiv-alerts create job --from=cronjob/drift-monitor drift-manual-$$(date +%s)
+
+forecast-6h:      ## run DAG forecast_6h now (scheduled 04/10/16/22 Kyiv) and wait
+	scripts/airflow_trigger.sh forecast_6h
+

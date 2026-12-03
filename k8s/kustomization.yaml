@@ -30,6 +30,9 @@ configMapGenerator:
       - LAKE_BUCKET=lake
       - ML_API_URL=http://kyiv-alerts-api:8000
       - PUSHGATEWAY_URL=pushgateway:9091
+      # sklearn's OpenMP starts one thread per visible CPU (10 on the Docker VM) inside a 4-CPU
+      # node: HistGradientBoosting predict took 2-3 s for 8 rows, 0.2 s with one thread
+      - OMP_NUM_THREADS=1
       - POLL_SECONDS=20
       - POLLER_NOTIFY=1            # Kyiv start/end + M2 prediction to the Slack channel
       - DRIFT_WINDOW_MINUTES=5

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy k8s/ with image tag $1: Secret from .env (never written to disk), overlay k8s/.deploy
+# Deploy k8s/ with image tag $1: Secret from .env (never written to disk), overlay .k8s-deploy
 # (tags + rag.yaml/prompts ConfigMaps), apply, wait for every Deployment.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,7 +17,7 @@ kubectl -n $NS create secret generic kyiv-alerts-secrets --dry-run=client -o yam
   --from-literal=SLACK_WEBHOOK_URL="${SLACK_WEBHOOK_URL:-}" \
   --from-literal=GRAFANA_ADMIN_PASSWORD="${GRAFANA_ADMIN_PASSWORD:-admin-local}" \
   | kubectl apply -f - >/dev/null
-D=k8s/.deploy
+D=.k8s-deploy
 rm -rf "$D" && mkdir -p "$D/prompts"
 cp configs/rag.yaml "$D/rag.yaml" && cp prompts/*.md "$D/prompts/"
 {
@@ -25,7 +25,7 @@ cp configs/rag.yaml "$D/rag.yaml" && cp prompts/*.md "$D/prompts/"
   echo "apiVersion: kustomize.config.k8s.io/v1beta1"
   echo "kind: Kustomization"
   echo "namespace: $NS"
-  echo "resources: [../]"
+  echo "resources: [../k8s]"
   echo "images:"
   for i in api llm jobs; do echo "  - {name: kyiv-alerts-$i, newTag: \"$TAG\"}"; done
   echo "configMapGenerator:"

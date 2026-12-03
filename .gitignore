@@ -234,4 +234,7 @@ mlartifacts/
 !data/eval/*.csv
 
 # Lab 4: generated kustomize overlay (image tags, rag ConfigMaps)
-k8s/.deploy/
+.k8s-deploy/
+
+# Lab 5 agent traces (samples are committed under docs/traces/)
+/traces/

@@ -52,7 +52,7 @@ def main() -> None:
     ap.add_argument("--api", default="http://localhost:8000")
     ap.add_argument("--clean-windows", type=int, default=2)
     ap.add_argument("--shifted-windows", type=int, default=2)
-    ap.add_argument("--rows-per-window", type=int, default=100)
+    ap.add_argument("--rows-per-window", type=int, default=160)  # 94% detection, 6.6
     ap.add_argument("--window-seconds", type=int, default=300)
     ap.add_argument("--requests-per-window", type=int, default=20)
     ap.add_argument("--frac", type=float, default=0.3)

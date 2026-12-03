@@ -4,8 +4,9 @@ groups:
   - name: kyiv-alerts-model
     rules:
       - alert: DriftWatchedFeature
-        # KS p < 0.01 on the feature a source change moves first (measured: 0.4% false alarms
-        # per 100-row clean window, 73% detection of the documented shift), with enough rows.
+        # KS p < 0.01 on the feature a source change moves first, with enough rows. Measured on
+        # 2,000 resampled hold-out windows: 160 rows -> 2.4% false alarms, 94% detection of the
+        # documented shift; 100 rows -> 1.6% / 72% (docs/design.md 6.6).
         expr: >-
           kyiv_drift_pvalue{column="oblasts_started_prev_5m"} < 0.01
           and on() kyiv_drift_window_rows >= 50
@@ -37,12 +38,14 @@ groups:
         annotations:
           summary: "kyiv-alerts-api is down or not ready (no model loaded)"
       - alert: ApiLatencyHigh
+        # 500 ms, not the 200 ms first planned: M2's monotone envelope evaluates both quantile
+        # models on 154 grid points, ~0.2 s per request whatever the rows (design 6.3)
         expr: >-
-          histogram_quantile(0.95, sum by (le) (rate(kyiv_api_request_seconds_bucket{endpoint=~"/v1/.*"}[5m]))) > 0.2
+          histogram_quantile(0.95, sum by (le) (rate(kyiv_api_request_seconds_bucket{endpoint=~"/v1/.*"}[5m]))) > 0.5
         for: 10m
         labels: {severity: warn}
         annotations:
-          summary: "API p95 latency {{ $value | humanizeDuration }} > 200 ms"
+          summary: "API p95 latency {{ $value | humanizeDuration }} > 500 ms"
       - alert: ApiErrors
         expr: >-
           sum(rate(kyiv_api_requests_total{status=~"5.."}[5m]))
