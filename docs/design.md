@@ -53,7 +53,7 @@ Lab 1 analysis below; the Lab 2 pipeline results (hold-out 2026-03-01 … 2026-0
 | Business (guardrail) | P90 kept | share of alerts that ended before "almost surely ends by" | 85–95% | 97% |
 | Business (guardrail) | P90 width | median P90 in minutes; shorter = more useful | < 224 min | 224 min |
 | System | alert start → prediction (p95) | M2 arrives in time to be useful | ≤ 60 s | — |
-| System | API latency (p95) | | ≤ 200 ms | — |
+| System | API latency (p95) | | ≤ 500 ms (Lab 4: 200 ms planned, M2 takes ~0.2 s) | — |
 
 Why pinball is the main metric: "P90 by hour of day" is shorter (133 min) but kept less often (88%) and scores the same 20.9 as the baseline, so neither "always safe" nor "always short" wins. Results are also split by threat type and night/day (hold-out median 29 min, 29% < 20 min, 5% > 3 h).
 
@@ -77,8 +77,8 @@ Why pinball is the main metric: "P90 by hour of day" is shorter (133 min) but ke
 | Category | Requirement |
 |---|---|
 | Freshness | M1 ≤ 5 min after issue; alert state ≤ 30 s; Telegram: ≤ 15 min old at each M1 issue time (batch), ≤ 60 s for M2 (Lab 4 poller); labels daily (monitoring), monthly (training) |
-| Latency, throughput | API p95 ≤ 200 ms; M2 ≤ 60 s p95; ≤ 10 req/s **A**; live feed (Ubilling proxy) 1 request / 20 s (limit 2 req/s); alerts.in.ua history ≤ 8 req/min (hard limit 12) |
-| Availability, fallback | 99%/month on Minikube **A**; baseline fallback; live feed down or stale > 2 min → backup source `ual`, else M2 `degraded` |
+| Latency, throughput | API p95 ≤ 500 ms (200 ms planned; M2's monotone envelope alone takes ~0.2 s, measured in Lab 4); M2 ≤ 60 s p95; ≤ 10 req/s **A**; live feed (alerts.in.ua `active.json`) 1 request / 20 s with `If-Modified-Since`; all alerts.in.ua calls together ≤ 8 req/min (hard limit 12) |
+| Availability, fallback | 99%/month on Minikube **A**; baseline fallback; live feed down or stale > 2 min → `PollerFeedStale` alert; `forecast_6h` refuses state older than 10 min and falls back to the hour-of-day baseline (`degraded`) |
 | Reproducibility | model ↔ DVC data version + git commit + params in MLflow; same inputs → same metrics (fixed seeds); `uv.lock` |
 | Adaptability | monthly retrain on expanding window + on alarm; new model enters as `challenger` (5.4) |
 | Observability without labels | labels lag ≤ 6 h (M1), ≤ ~11 h (M2, max alert 673 min); until then: input drift, prediction drift, freshness (6.6) |
@@ -175,12 +175,12 @@ Baseline window summary (2025–26): P(at least one start) = 0.46 for 22–04, 0
 | [Vadimkin dataset](https://github.com/Vadimkin/ukrainian-air-raid-sirens-dataset) `official_data_en.csv` (MIT) | official alerts, UTC, oblast / raion / hromada level; 299,275 rows, 2022-03-15 … 2026-09-07 | upstream commit `58ee75b` (2026-09-08, the last update of this file) | batches 2022-03 … 2026-08 (the only pipeline source): history, labels |
 | same repo `volunteer_data_en.csv` | oblast-level alerts, `naive` = guessed end; 9.1 MB, 118,544 rows, 2022-02-25 … 2026-10-24 | upstream commit `346bcff` (2026-10-24) | cross-checks only (coarser: 1.3–1.8× more episodes), not a pipeline source |
 | [alerts.in.ua API](https://devs.alerts.in.ua/) `regions/{uid}/alerts/month_ago.json` | alerts of the last 30 days per oblast, raion level, with `alert_level`: **yellow** = drone threat (30 s siren), **red** = missile / ballistic / massive attack (1 min siren); 25 requests at 2/min | DAG `fetch_alerts_in_ua` on the 1st and 15th, 00:30 UTC: each fetch kept as an immutable folder in the lake (`raw/alerts_in_ua/month_ago_<fetch time>/`); first fetch 2026-11-04 (covers 2026-10-04 …, also under DVC as `data/api.dvc`) | 2026-10 onwards: the pipeline builds a month from the union of archived fetches |
-| [Ubilling Aerial Alerts API](https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi), `?source=aiu&raw` | **active** alerts as published by alerts.in.ua, no token: `started_at` (exact, UTC), `location_type` (oblast / raion / hromada), `alert_type`, `alert_level` (red / yellow); no history, `finished_at` always null | live, checked 2026-10-25 | Lab 4 poller: M2 trigger, live features, own alert log (new batches and labels at raion level, like the official file) |
-| same API, `?source=ual&raw` | the same from ukrainealarm.com (`createdAt`, `alertLevel`, `type: AIR`) | live | backup when `aiu` fails or is stale |
+| alerts.in.ua API `alerts/active.json` (same token) | **active** alerts: `started_at` (exact, UTC), `location_oblast_uid`, `location_type` (oblast / raion / hromada), `alert_type`; no history, `finished_at` null while active | live; `meta.last_updated_at` gives the feed's own age | Lab 4 poller ([serving/poller.py](../src/kyiv_alerts/serving/poller.py)): M2 trigger, live features, own alert log `live.alerts` |
+| [Ubilling Aerial Alerts API](https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi), `?source=aiu&raw` | the same feed relayed without a token (unofficial) | checked 2026-10-25 | was the plan while the token was pending; now only a documented fallback |
 | Telegram [@kpszsu](https://t.me/s/kpszsu) | Ukrainian Air Force, official: threat posts for the whole country ("БпЛА на Київщину", MiG-31K takeoffs, ballistic threats); 20,038 posts 2026-07-24 … 2026-10-23, median 53 characters | `data/corpus/kpszsu.csv` in `data/corpus.dvc` (`5402f138…dir`) | Lab 3 retrieval corpus; later M3 labels and M1/M2 features |
 | Telegram [@smolii_ukraine](https://t.me/s/smolii_ukraine) | independent Kyiv-only monitoring: live district-level updates ("Троєщина шахед", "ПАДАЄ"), all-clears, news; 20,820 posts, same period, very short | same DVC version | Lab 3 retrieval corpus; its context-free threat updates are Kyiv-relevant by construction |
 
-**Live feed check (2026-10-25).** The proxy's `default` source (Vadym Klymenko API) returns `changed: 1970-01-01` for most regions → unusable timestamps, so the poller pins `source=aiu`. Its JSON matches the alerts.in.ua API, so switching to the direct API once the token arrives changes only the URL and auth. At the same moment the `ual` cache was ~4 min older than `aiu` → every response's `cachedat` is checked (6.6). The feed lists only active alerts: an alert's end is the first poll where it is gone (±20 s). Filters: `alert_type = air_raid`; drop permanent alerts (Luhansk since 2022-04-04, Crimea since 2022-12-10), as in the dataset. The proxy has no history, so it cannot back-fill past months: batches 2026-09 and 2026-10 wait for alerts.in.ua `month_ago`; from Lab 4 the poller's own log produces new monthly batches.
+**Live feed (Lab 4).** The poller reads alerts.in.ua `active.json` directly with the token (the tokenless Ubilling relay checked on 2026-10-25 was the plan until the token arrived). The feed lists only active alerts: an alert's end is the first poll where it is gone (±20 s). Filters: `alert_type = air_raid`; raion and hromada records count for their oblast (`location_oblast_uid`, earliest start wins), as in the Lab 2 aggregation; Kyiv City is its own region (uid 31). The permanent alerts (Luhansk since 2022-04-04, Crimea since 2022-12-10) stay in `live.alerts`; they never start or end, so they cannot move a start-count or neighbour feature. The feed has no history, so it cannot back-fill past months: those come from `month_ago`. The poller's own log `live.alerts` is the history for live features after the last loaded batch.
 
 **Batch grain:** one calendar month in UTC, equal to the run's data interval (`CronDataIntervalTimetable("0 3 1 * *", timezone="UTC")`: 03:00 on the 1st, after the alerts.in.ua fetch at 00:30). A batch holds 1.7k–16k raw records → 0.8k–2.2k oblast episodes (official file) → 672–744 M1 rows (one per hour) and 6–135 M2 rows (one per Kyiv alert).
 
@@ -238,7 +238,7 @@ scikit-learn only: no LightGBM / XGBoost, which need `libomp` from Homebrew on m
 | `kyiv_rate_same_hour_30d` | M1 | `dwh.alerts`, Kyiv starts in the same hour on each of the previous 30 days | same query on `dwh.alerts` + the poller's live alerts table | windowed aggregate (warehouse) |
 | `kyiv_alert_min_prev_12h` | M1 | `dwh.alerts`, Kyiv alert minutes in [t − 12 h, t) | same query + the running alert from poller state | windowed aggregate (warehouse + poller) |
 | `days_since_long_alert` | M1 | `dwh.alerts`, last Kyiv alert ≥ 180 min that had ended (cap 60) | same query | warehouse lookup |
-| `kyiv_under_alert_at_issue` | M1 | `dwh.alerts` episodes active at t | poller state (live feed `source=aiu`, 20 s) | stream (poll) |
+| `kyiv_under_alert_at_issue` | M1 | `dwh.alerts` episodes active at t | poller state (`live.alerts`, alerts.in.ua `active.json` every 20 s) | stream (poll) |
 | `neighbours_under_alert_at_issue` | M1 | `dwh.alerts` neighbour-oblast episodes active at t (0–6) | poller state ← **skew risk**: different producer (6.6) | stream (poll) |
 | `neighbour_starts_prev_12h` | M1 | `dwh.alerts`, neighbour-oblast episode starts in [t − 12 h, t) | poller history table ← **skew risk** | windowed aggregate (poller) |
 | `start_hour_local`, `is_night`, `weekday` | M2 | computed from the alert start | computed from the poller's start event | request |
@@ -306,10 +306,32 @@ Labels: `label_start` (M1, a Kyiv alert started in the hour) and `duration_min` 
 
 ### 5.5 Human in the loop
 
-- Drift alarm → on-call (author) reviews the Evidently report within 24 h: ignore / retrain / fall back to baseline.
-- Promotion: manual move of the MLflow alias `champion`.
-- Override: `FORCE_BASELINE=true` (ConfigMap) or pin `champion` to an older version.
-- LLM evaluation labels: pre-labelled by two independent sources, every disagreement reviewed by a person (5.4); a new prompt or model is compared on the same hashed set before it replaces the current one.
+**Who gets the alert.** Every Prometheus alert goes through Alertmanager to one Slack channel (incoming webhook `SLACK_WEBHOOK_URL`, a Kubernetes Secret built from `.env`). On-call is the author, who also owns both models. Firing messages are titled "Тривога", resolved ones "Відбій". `page` alerts (drift on the watched feature, M2 quality, API down or erroring, poller feed stale, dead letters) are sent at once; `warn` alerts (latency) are sent too, but nobody is woken for them. Repeats come every 4 h while an alert keeps firing.
+
+**The first 10 minutes after `DriftWatchedFeature`:**
+
+1. **Is it real?** In Grafana "Kyiv alerts", check the window rows (≥ 50, or the rule would not fire) and the p-value panel. One window or several? Which `source` sent the rows?
+2. **Is it the data source?** Check the poller panels (feed age, polls / errors) and `dwh.batch_audit`. Lab 2's source switch moved exactly this feature: a new feed or a parsing change is the usual cause, and it is fixed at the source, not by a retrain.
+3. **What changed?** Open the Evidently HTML report the job saved (`s3://lake/monitoring/reports/<date>/drift_<time>.html`) and see whether other features moved too.
+4. **The challenger.** The alert has already started `retrain-m2-<fingerprint>` (6.1). Its run in MLflow (`trigger=alert`) shows the hold-out metrics next to the champion's.
+5. **Decide.**
+   - Source glitch: fix it, then silence the alert.
+   - Real shift and the challenger is better on the 5.4 comparison: promote it.
+   - Real shift and the challenger is not better: keep the champion and watch `M2QualityDropped`.
+
+**Who approves a promotion.** Only the model owner (the author), by hand: `make promote MODEL=… VERSION=…`, then `kubectl rollout restart deploy/kyiv-alerts-api`. The automation can create a `challenger` but never moves `champion`. The API resolves the alias at start-up, so a promotion or a rollback needs no new image (README §8).
+
+**Override.** Pin `champion` back to the previous version (the same two commands). If the API itself is down, `forecast_6h` writes the hour-of-day baseline with `degraded = true`.
+
+**The agent's boundary (Lab 5).** The agent may read and draft: current threats from the posts (`retrieve`), model inputs for a Kyiv alert (`get_alert_features`), the duration model (`predict_duration`), and a short answer built only from those results. It may not change anything: no promoting or retraining models, no messages to Slack / Telegram / email, no config changes. It also refuses questions about air-defence positions, launch sites or strike results. This is enforced in three layers:
+
+1. **No write tool exists.** The model is shown only the three read tools in `configs/agent.yaml`.
+2. **The allowlist is checked in code.** Any other name it emits gets an error result and nothing runs (unit-tested).
+3. **The prompt refuses** the out-of-scope requests. Three eval tasks check it: promote a model, post to Slack, air-defence positions; each must refuse with no tool call.
+
+A human stays the only actor for every action in this section (alerts, promotion, override). The agent's answer is advisory, like the API's.
+
+**LLM evaluation labels.** Pre-labelled by two independent sources, every disagreement reviewed by a person (5.4). A new prompt or model is compared on the same hashed set before it replaces the current one.
 
 ## 6 Implementation
 
@@ -320,16 +342,18 @@ Labels: `label_start` (M1, a Kyiv alert started in the hour) and `duration_min` 
 ```mermaid
 flowchart LR
     vad["Vadimkin air-raid sirens dataset<br/>(GitHub, history 2022-03 to 2026-08)"]
-    aiu["alerts.in.ua data<br/>month_ago (token) · live feed via<br/>Ubilling proxy (no token)"]
-    tg["Telegram @kpszsu<br/>(Ukrainian Air Force posts)"]
+    aiu["alerts.in.ua API (token)<br/>month_ago history · active.json live"]
+    tg["Telegram @kpszsu + @smolii_ukraine<br/>(Air Force, Kyiv monitoring)"]
     sys["Kyiv Alert Forecaster<br/>ingests, trains, serves, monitors"]
-    cli["API client<br/>(planning app later, Lab 5 agent)"]
-    onc["On-call engineer (author)<br/>Grafana alert to Telegram / email"]
+    cli["API clients<br/>(Lab 5 agent, planning app later)"]
+    onc["On-call engineer (author)<br/>Slack channel via Alertmanager"]
+    llm["Gemini API<br/>(gemini-3.8-flash)"]
 
     vad -- "raw alert history (bootstrap CSV)" --> sys
     aiu -- "raw data: active alerts every 20 s" --> sys
     aiu -- "labels: finished alerts (monthly)" --> sys
-    tg -- "raw data: posts 4× a day (M1), live for M2 (Lab 4)" --> sys
+    tg -- "raw data: posts 4× a day" --> sys
+    sys -- "top-8 posts + question" --> llm
     sys -- "predictions: 6-h start risk + type, duration P50/P90" --> cli
     sys -- "alerts: drift, staleness, failures" --> onc
     onc -. "promotion approval, override" .-> sys
@@ -449,69 +473,112 @@ flowchart TB
     mlf --> cmp["comparison table (7.2) → retrieval.embedding_model"]
 ```
 
-#### Deployment, first draft
-
-Lab 2 runs the batch side with `docker compose` on the laptop (6.2); Lab 4 moves it to Minikube (Kubernetes 1.30.0, 4 GB) with the real cluster topology. Each box shows the local tool and, in italics, the AWS service that would replace it. Arrows read "A → B: A writes to / sends to / loads from B"; numbers give the order of a typical run. The system has two sides that share MinIO, PostgreSQL and MLflow, drawn separately for readability.
-
-**Scheduled (batch) side** — Airflow jobs ingest data, train models and publish the 04:00 / 10:00 / 16:00 / 22:00 forecast.
+#### Agent loop (Lab 5)
 
 ```mermaid
-flowchart LR
-    subgraph src["External sources"]
-        gh["GitHub alert dataset<br/>history 2022–2026"]
-        aiu["alerts.in.ua API<br/>last month of alerts"]
-        tg["Telegram @kpszsu<br/>Air Force posts"]
+flowchart TB
+    q["question + clock (task 'now')"] --> loop
+    subgraph loop["kyiv_alerts.agent.loop · budget: 6 model turns, 6 tool calls"]
+        llm["Gemini gemini-3.8-flash<br/>prompts/agent_v1.md · function calling<br/>(automatic calling off)"]
+        chk{"function call?"}
+        allow{"name in allowlist<br/>and tool budget left?"}
+        llm --> chk
+        chk -- "yes" --> allow
+        allow -- "no: error result,<br/>nothing runs" --> llm
     end
-    subgraph laptop["Laptop · Minikube — scheduled (batch) side"]
-        af["<b>Apache Airflow 3.3.1</b><br/>DAGs: alerts_etl, fetch_alerts_in_ua (Lab 2),<br/>ingest_telegram (built), forecast_6h (Lab 4)<br/><i>AWS: MWAA</i>"]
-        minio[("<b>MinIO</b> pgsty/silo<br/>buckets dvc · lake · mlflow<br/><i>AWS: S3</i>")]
-        dvc["<b>DVC 3.67.1</b><br/>data versions<br/><i>AWS: S3 remote</i>"]
-        mlf["<b>MLflow 3.16.1</b><br/>runs + model registry<br/><i>AWS: SageMaker with MLflow</i>"]
-        pg[("<b>PostgreSQL 16</b><br/>warehouse · MLflow · Airflow<br/><i>AWS: RDS</i>")]
-    end
-    gh -- "history CSV, once" --> af
-    aiu -- "finished alerts, monthly" --> af
-    tg -- "new posts, 03:45 / 09:45 / 15:45 / 21:45" --> af
-    af -- "1 writes raw files and features" --> minio
-    dvc -- "2 snapshots raw/ and features/<br/>as a data version" --> minio
-    af -- "3 trains models, logs params,<br/>metrics, data version" --> mlf
-    mlf -- "4 stores model files" --> minio
-    mlf -- "4 stores run metadata" --> pg
-    af -- "5 writes the 6-h forecast<br/>at 04 / 10 / 16 / 22 (M1 + M3)" --> pg
-    style src fill:#f5f5f5,stroke:#999
+    allow -- "retrieve(query, t)" --> llmsvc["LLM service /v1/retrieve<br/>(pgvector, 3-h window)"]
+    allow -- "get_alert_features(alert_start | now)" --> feat["Feast online store (now)<br/>or alert history as of t (features.py)"]
+    allow -- "predict_duration(features)" --> api["ML service /v1/predict/duration<br/>M2 @champion"]
+    llmsvc -- "result or error" --> llm
+    feat -- "result or error" --> llm
+    api -- "result or error" --> llm
+    chk -- "no: final text" --> stop["stop: answered / refused / cannot<br/>(ANSWER json line)"]
+    loop -- "6 turns spent" --> budget["stop: budget<br/>reason + errors seen = the answer"]
+    stop --> tr[("trace: JSONL in traces/ +<br/>MLflow trace, experiment kyiv-agent")]
+    budget --> tr
+    fault["AGENT_FAULT=predict_duration<br/>(injected 503)"] -.-> api
+    style allow fill:#0b3d91,color:#ffffff
 ```
 
-**Always-on (online) side** — the poller and the API react to live alerts and serve requests; monitoring watches both.
+#### Deployment (Lab 4, as running)
+
+Docker Compose stays the data platform (the RDS / S3 / MWAA side); Minikube runs everything that serves or watches. Pods reach Postgres, MinIO and the compose MLflow at `host.minikube.internal` through ExternalName Services (`warehouse-db`, `minio`). Airflow reaches the API through the `minikube` docker network (NodePort 30080). In italics: the AWS service that would replace each box.
 
 ```mermaid
 flowchart LR
-    aiu["Live alerts feed<br/>Ubilling, source=aiu (no token)"]
-    subgraph laptop["Laptop · Minikube — always-on (online) side"]
-        reg["<b>Image registry</b><br/><i>AWS: ECR</i>"]
-        poll["<b>alerts-poller</b> container<br/><i>AWS: EKS</i>"]
-        api["<b>kyiv-alerts-api</b> container<br/>FastAPI + models<br/><i>AWS: EKS</i>"]
-        mlf["<b>MLflow</b> model registry<br/><i>AWS: SageMaker with MLflow</i>"]
-        pg[("<b>PostgreSQL 16</b><br/>live alerts · forecasts ·<br/>predictions + labels<br/><i>AWS: RDS</i>")]
-        mon["<b>Evidently + Prometheus + Grafana</b><br/><i>AWS: Model Monitor + CloudWatch</i>"]
+    subgraph ext["External"]
+        aiu["alerts.in.ua<br/>active.json (token)"]
+        gem["Gemini API"]
+        slack["Slack channel<br/>(on-call)"]
     end
-    cli["API client<br/>app / Lab 5 agent"]
-    onc["On-call engineer<br/>Telegram bot / email"]
+    subgraph compose["Docker Compose · data platform"]
+        pg[("PostgreSQL 16 + pgvector<br/>warehouse · mlflow · airflow<br/><i>RDS</i>")]
+        minio[("MinIO<br/>lake · mlflow · dvc<br/><i>S3</i>")]
+        af["Airflow 3.3.1<br/>alerts_etl · ingest_telegram ·<br/>forecast_6h<br/><i>MWAA / EKS</i>"]
+    end
+    subgraph mk["Minikube · namespace kyiv-alerts · <i>EKS</i>"]
+        mlf["mlflow<br/>Deployment, --workers 1<br/><i>SageMaker MLflow</i>"]
+        api["kyiv-alerts-api<br/>M1 + M2 @champion<br/>NodePort 30080"]
+        llmsvc["kyiv-alerts-llm<br/>e5-small + Gemini<br/>/v1/ask · /v1/retrieve"]
+        poll["alerts-poller<br/>20 s · outbox"]
+        feast["Feast 0.68<br/>(library; online store<br/>= Postgres schema feast)"]
+        drift["drift-monitor<br/>CronJob */5 · Evidently"]
+        pgw["pushgateway"]
+        prom["prometheus<br/>rules"]
+        am["alertmanager"]
+        graf["grafana<br/>NodePort 30300"]
+        hook["drift-hook<br/>(stretch)"]
+        job["Job retrain-m2-&lt;fp&gt;"]
+    end
+    aiu --> poll
+    poll -- "live.alerts + live.outbox<br/>(one transaction)" --> pg
+    poll -- "Kyiv start: push features" --> feast
+    poll -- "POST /v1/predict/duration" --> api
+    af -- "forecast_6h: POST /v1/predict/start-risk" --> api
+    mlf -- "models:/name@champion" --> api
+    mlf --- pg
+    mlf --- minio
+    api -- "monitoring.requests" --> pg
+    llmsvc -- "rag.chunks_e5_small" --> pg
+    llmsvc --> gem
+    feast --- pg
+    drift -- "reads requests,<br/>reference = train split" --> pg
+    drift -- "HTML report" --> minio
+    drift --> pgw
+    prom -- "scrape" --> pgw
+    prom -- "scrape /metrics" --> api
+    prom -- "scrape" --> llmsvc
+    prom -- "scrape" --> poll
+    prom --> am --> slack
+    am -- "webhook" --> hook --> job
+    job -- "register @challenger" --> mlf
+    graf --> prom
+```
 
-    aiu -- "1 polled every 20 s" --> poll
-    poll -- "2 stores live alert state" --> pg
-    poll -- "3 Kyiv alert started:<br/>POST predict/duration" --> api
-    mlf -- "loads champion model" --> api
-    reg -- "container images" --> poll
-    reg -- "container images" --> api
-    api -- "4 reads forecasts + features,<br/>writes M2 predictions" --> pg
-    cli -- "5 GET /v1/forecast/latest,<br/>/v1/alert/current" --> api
-    mon -- "6 reads predictions + labels,<br/>scrapes API latency / errors" --> pg
-    mon -- "7 alarms" --> onc
+Memory requests / limits: API, MLflow and the drift job 384 Mi / 1 Gi; LLM 768 Mi / 1.5 Gi (CPU torch + e5-small); poller and Prometheus 256 Mi / 768 Mi; the rest ≤ 128 Mi requested. Total requests 2.6 Gi. Minikube gets 5 GB / 4 CPUs out of 9 GB for Docker Desktop on a 16 GB Mac.
+
+#### Drift → action loop (Lab 4)
+
+```mermaid
+flowchart TB
+    rep["replay or live traffic<br/>POST /v1/predict/duration"] --> log[("monitoring.requests<br/>features + prediction + source")]
+    log --> cj["drift-monitor CronJob, every 5 min<br/>last 5 min of requests vs M2 train split<br/>Evidently DataDriftPreset (KS / chi²)"]
+    cj -- "kyiv_drift_pvalue{column} · share ·<br/>window_rows · quality · last_run" --> pgw["Pushgateway"]
+    cj -- "report HTML" --> lake[("MinIO lake<br/>monitoring/reports/")]
+    pgw --> prom["Prometheus rule DriftWatchedFeature<br/>p(oblasts_started_prev_5m) < 0.01<br/>and window_rows ≥ 50"]
+    prom --> am["Alertmanager<br/>route slack-and-retrain"]
+    am -- "Тривога / Відбій" --> slack["Slack: on-call (5.5)"]
+    am -- "webhook" --> hook["drift-hook<br/>dedupe by fingerprint"]
+    hook -- "create Job (ServiceAccount, Role: jobs create)" --> job["retrain-m2-&lt;fp&gt;<br/>train split + labelled recent requests"]
+    job -- "new version, alias challenger,<br/>tags trigger=alert, alert_fingerprint" --> reg["MLflow registry"]
+    slack --> human["on-call compares challenger vs champion (5.4)"]
+    human -- "make promote + rollout restart" --> reg
+    style prom fill:#0b3d91,color:#ffffff
 ```
 
 ### 6.2 Infra
 
-Lab 2 runs as one `docker compose` project on the laptop (`docker-compose.yml`, all images arm64-native for Apple Silicon); Lab 4 moves the services to Minikube. AWS is the reference cloud because the cost estimate (6.7) is for AWS.
+Lab 2 runs as one `docker compose` project on the laptop (`docker-compose.yml`, all images arm64-native for Apple Silicon). Lab 4 keeps that project as the data platform and runs serving and monitoring on Minikube (6.1). AWS is the reference cloud because the cost estimate (6.7) is for AWS.
 
 | Component | Local (pinned) | Compose service, host port | AWS managed equivalent |
 |---|---|---|---|
@@ -520,13 +587,14 @@ Lab 2 runs as one `docker compose` project on the laptop (`docker-compose.yml`, 
 | Warehouse, serving DB | PostgreSQL 16; databases `airflow`, `mlflow`, `warehouse` | `postgres`, 5433 | Amazon RDS for PostgreSQL |
 | Orchestrator | Airflow 3.3.1, LocalExecutor (api-server, scheduler, dag-processor) | `airflow-*`, 8080 | Amazon MWAA |
 | Tracking, registry | MLflow 3.16.1, PostgreSQL backend, MinIO artifacts (proxied) | `mlflow`, 5001 (macOS AirPlay holds 5000) | SageMaker with MLflow |
-| Feature store | PostgreSQL tables + DVC Parquet snapshot | — | SageMaker Feature Store |
-| Container registry | Minikube registry (Lab 4) | — | Amazon ECR |
-| Cluster (API, poller) | Minikube 1.33.1, Kubernetes 1.30.0 (Lab 4) | — | Amazon EKS |
-| Model monitoring | Evidently (Lab 4) | — | SageMaker Model Monitor |
-| Metrics, dashboards | Prometheus, Grafana (Lab 4) | — | Amazon CloudWatch |
+| Feature store | PostgreSQL feature tables + DVC Parquet snapshot (training); Feast 0.68.0 on the same Postgres (schema `feast`: SQL registry, online + offline store) for the serving paths | — | SageMaker Feature Store |
+| Container images | built inside Minikube's containerd (`minikube image build`), tag = short git commit | — | Amazon ECR |
+| Cluster | Minikube 1.39.0, Kubernetes 1.37.0, containerd, docker driver, 5 GB / 4 CPUs; namespace `kyiv-alerts`, plain manifests + kustomize | — | Amazon EKS |
+| Model serving | FastAPI 0.162 + uvicorn 0.54 (ML service, LLM service); MLflow 3.16.1 in-cluster (`--workers 1`) on the same registry | Deployments | EKS (or SageMaker endpoints) |
+| Model monitoring | Evidently 0.7.23 CronJob every 5 min | CronJob | SageMaker Model Monitor |
+| Metrics, alerting, dashboards | Prometheus 3.16.0, Pushgateway 1.11.5, Alertmanager 0.35.1 → Slack, Grafana 13.3.2 (provisioned datasource + dashboard) | Deployments | CloudWatch + SNS, Managed Grafana |
 
-Resources: Docker Desktop with ≥ 6 GB memory (the stack uses ~3 GB idle). A monthly batch runs in ~10 s; training both models takes < 30 s on CPU.
+Resources: Docker Desktop with ≥ 6 GB memory for Lab 2 (the stack uses ~3 GB idle); **9 GB for Lab 4** (compose + a 5 GB Minikube). At 10 GB macOS itself ran out of memory during image builds on a 16 GB Mac. MLflow 3.16 forks ~6 job-runner processes (~220 MB each) for GenAI scorer jobs; `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false` keeps it at 0.4–0.5 GB instead of 1.6 GB (the cluster copy was OOM-killed at its 1 Gi limit). A monthly batch runs in ~10 s; training both models takes < 30 s on CPU.
 
 **Managed vs self-run, example (Airflow → MWAA):** gain no scheduler or database upkeep, upgrades and scaling handled by AWS; lose control over versions and plugins, and pay the largest line of the bill (6.7) for ~5 small DAGs. Hence the cost estimate assumes Airflow self-hosted on EKS.
 
@@ -539,14 +607,30 @@ Lab 3 adds pgvector 0.8.7 and an LLM endpoint (hosted API **A**, no local GPU).
 - **LLM job (measured, 40 calls each):** retrieval + Gemini p50 2.35 s, p95 3.02 s, first (cold) call 2.07 s; Flash on all window posts p50 3.79 s, p95 12.85 s, so the top-8 prompt (~950 input tokens vs ~4,000) cuts the tail by 4×. The window query is a btree range scan + exact ranking of a few hundred rows. Budget for an interactive answer: ≤ 5 s p95, met. Rebuilding an index for the whole corpus on an Apple-silicon CPU: e5-small 172 s, MiniLM 227 s, e5-base 572 s.
 - **Size:** ~8.8k hourly rows and ~500 alerts per year → training takes minutes on CPU. One API replica handles ≤ 10 req/s.
 
+**Measured on Minikube (Lab 4, 2026-12-03; 4-CPU / 5 GB node on an Apple-silicon laptop):**
+
+| Path | p50 | p95 | Notes |
+|---|---|---|---|
+| `POST /v1/predict/duration`, 8 rows (replay, 80 requests) | 254 ms | 323 ms | client through `kubectl port-forward`; server histogram 0.25 / 0.30 s. Almost all of it is M2's monotone envelope: both quantile models evaluated on 154 grid points per call, whatever the row count |
+| same, before `OMP_NUM_THREADS=1` | 3–7 s | 21 s | OpenMP started 10 threads (the VM's CPUs) inside a 4-CPU node; the replay hit 30 s read timeouts |
+| `POST /v1/retrieve` (LLM service) | 0.05 s | — | e5-small query embedding + pgvector window scan |
+| `POST /v1/ask` (10 eval questions) | 16.6 s | 36.3 s | all inside `generate_content`: at the same hour a 22-token prompt from the laptop took 5.7–28 s. Lab 3 measured 2.35 / 3.02 s for the same path, so this is provider latency on the day, not the service |
+| live M2 path: poll → outbox → prediction stored | ≤ 20 s poll + ~0.3 s | — | first run: 20 s more, because the drain compared the poll's clock with the database clock (fixed in `fa4a53a`) |
+| cold start to Ready | API 6 s, MLflow 6 s, LLM 17 s | — | API: both models from the in-cluster MLflow; LLM: torch import, encoder warm-up, index row count |
+| drift CronJob run | 6–10 s | — | Job duration including pod start; Evidently on ≤ 160 rows vs 1,413 |
+| alert → retrain Job → `challenger` registered | 24 s | — | 10:15:18 firing → 10:15:42 registered (the Job itself 17 s) |
+
+The 200 ms API target from 4.2 does not hold for M2 with the monotone envelope. Its real budget is 60 s end to end, so the alert threshold is 500 ms (6.6). Shrinking the grid (coarser steps for `neighbours_*`) is the lever if a faster M2 is ever needed.
+
 ### 6.4 Security
 
-- **Secrets live only in `.env`** (git-ignored; `.env.example` holds local placeholders): alerts.in.ua token (only for `month_ago` back-fill; the live feed needs none), MinIO keys, PostgreSQL passwords, Airflow JWT secret, `GEMINI_API_KEY`. Kubernetes Secrets in Lab 4, a cloud secret manager in the cloud variant.
+- **Secrets live only in `.env`** (git-ignored; `.env.example` holds local placeholders): alerts.in.ua token (`month_ago` back-fill and the live feed), MinIO keys, PostgreSQL passwords, Airflow JWT secret, `GEMINI_API_KEY`, `SLACK_WEBHOOK_URL`. On Minikube, [scripts/k8s_deploy.sh](../scripts/k8s_deploy.sh) builds the Secret `kyiv-alerts-secrets` from `.env` (`kubectl create secret --dry-run=client -o yaml | kubectl apply -f -`), so it is never written to disk or git. Pods read it as env vars by key; Alertmanager reads the Slack URL from a mounted file (`api_url_file`). A cloud secret manager would replace this in the cloud variant.
 - **DVC:** the remote is committed in `.dvc/config` (`s3://dvc`, endpoint only); credentials come from the environment (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, exported by the Makefile) and are never written to git.
 - **MLflow** serves artifacts through the tracking server (`--serve-artifacts`), so training clients need no object-store credentials; `--allowed-hosts` limits the Host header to localhost and the compose network.
 - **Ports bind to 127.0.0.1 only.** Airflow runs with `SIMPLE_AUTH_MANAGER_ALL_ADMINS` (no login) — acceptable on localhost, never on a shared network.
-- `POST /v1/predict/duration` is reachable only from the poller (NetworkPolicy, Lab 4); cloud read endpoints use an API key + rate limit.
-- alerts.in.ua terms: proxy the data and never expose the token; our API is that proxy. Ubilling asks for ≤ 2 req/s (ban risk); the poller sends 1 per 20 s.
+- **Cluster:** all three images run as UID 1000, not root. Services are ClusterIP except the API (NodePort 30080, needed by Airflow on the compose network) and the Prometheus / Alertmanager / Grafana UIs; Minikube's docker-driver node IP is not reachable from the LAN. Grafana is anonymous read-only (Viewer). The only ServiceAccount with API rights is `drift-hook`: a namespaced Role allowing `create` / `get` on `jobs` only.
+- **Not done locally:** NetworkPolicies (Minikube's default CNI does not enforce them) and authentication on `/v1/*`. In the cloud variant `/v1/predict/*` would be reachable only from the poller, Airflow and the agent (NetworkPolicy), and public reads would need an API key + rate limit.
+- alerts.in.ua terms: proxy the data and never expose the token; our API is that proxy. The poller sends 1 request per 20 s with `If-Modified-Since` (3/min of the 8/min budget; the `month_ago` DAG uses 2/min twice a month).
 
 ### 6.5 Data privacy
 
@@ -567,12 +651,12 @@ Labels arrive late, so there are four layers; only the last one needs labels.
 
 | Layer | Signal | Window | Threshold | Severity |
 |---|---|---|---|---|
-| Data health | live-feed poll failing, or response `cachedat` older than 2 min | — | > 2 min | 🔴 |
+| Data health | live-feed poll failing (`PollerFeedStale`: no good poll for 2 min) | — | > 2 min | 🔴 |
 | | newest finished alert (catches re-reading one partition) | — | > 2 days | 🔴 |
 | | Telegram silent / unparsed posts | — / 24 h | > 6 h / > 20% | 🟡 / 🔴 |
 | | rows per batch vs 3-month median | batch | ±50% | gate fails |
 | | DAG failure; M1 not published | — | any; issue + 5 min | 🔴 |
-| | API p95 latency / 5xx | 15 min | > 200 ms / > 1% | 🔴 |
+| | API p95 latency / 5xx | 5–10 min | > 500 ms (was 200 ms; M2 costs ~0.2 s, 6.3) / > 1% | 🟡 / 🔴 |
 | Input drift | raw active records per hour (upstream signal) | 7 d | PSI > 0.5 (Nov 2025: 0.11 → 0.70 → 1.00) | 🟡 |
 | | oblasts under alert | 7 d | PSI > 0.5 (normal median 0.11, p95 0.47) | 🟡 |
 | | Kyiv start profile by hour of day | 30 d vs 180 d (7 d too noisy: one week = 0.34) | JS > 0.13 (normal median 0.075, p95 0.131) | 🟡 |
@@ -585,7 +669,35 @@ Labels arrive late, so there are four layers; only the last one needs labels.
 
 ² If true coverage is 90%, observing < 80% in 30 alerts has probability 2.6% (false alarm); at true 75% it is caught with probability 65%.
 
-**Routing:** Prometheus + Evidently → Grafana alert rules → Telegram bot + email. 🔴 immediately, 🟡 daily digest, 🟠 immediately with the comparison report.
+**Routing:** Prometheus rules → Alertmanager → one Slack channel (5.5). 🔴 / 🟠 = `severity: page`, 🟡 = `severity: warn`; both are posted, firing as "Тривога" and resolved as "Відбій", repeated every 4 h while firing.
+
+#### What runs in Lab 4
+
+The table above is the target. The Lab 4 cluster runs this subset; every rule is in [k8s/monitoring/rules.yml](../k8s/monitoring/rules.yml).
+
+| Alert | Expression (short) | For | Severity | Source |
+|---|---|---|---|---|
+| `DriftWatchedFeature` | KS p-value of `oblasts_started_prev_5m` < 0.01 **and** window rows ≥ 50 | — | page (+ retrain hook) | drift CronJob → Pushgateway |
+| `M2QualityDropped` | P90 kept < 0.8 with ≥ 30 labelled predictions | — | page | drift CronJob (labels joined from `dwh.alerts`) |
+| `DriftMonitorStale` | last drift run > 15 min ago, or never | 10 m | page | Pushgateway timestamp: a green CronJob is not a fresh window |
+| `ApiDown` | target down or `kyiv_api_ready == 0` | 3 m | page | API `/metrics` |
+| `ApiLatencyHigh` | p95 of `/v1/*` > 500 ms (M2 alone takes ~0.2 s, 6.3) | 10 m | warn | API histogram |
+| `ApiErrors` | 5xx > 1% of requests | 5 m | page | API counters |
+| `PollerFeedStale` | no good poll for > 2 min | 2 m | page | poller `/metrics` |
+| `OutboxDeadLetters` | any outbox event given up after 8 attempts | — | page | poller |
+
+- **Schedule and window:** the CronJob runs every 5 min and compares the last 5 min of `monitoring.requests` with the M2 training split (1,413 alerts, 2023-01 … 2026-02), using Evidently `DataDriftPreset` (KS for numeric features, chi² for `weekday` / `is_night`). Besides the p-values it pushes the drifted-column share, prediction drift (the P50 / P90 distribution against the champion's predictions on the reference), window rows, newest-request age, P90 kept / pinball on labelled predictions, and the live-vs-rebuilt feature skew (the poller's Feast row against `features.m2_alert`).
+- **Why only one feature alarms.** The 2026 hold-out already differs from the training years on 6 of 10 features: alerts became more frequent (`kyiv_alerts_prev_7d` median 9.6 → 13.1), so the drift share and most per-feature tests would fire on clean traffic. `oblasts_started_prev_5m` does not drift on the clean hold-out (p = 0.14). It is also the feature a source change moves first: Lab 2's volunteer file counted 1.3–1.8× more episodes. The share and the other p-values are on the dashboard, not paged.
+
+**Threshold, and who it protects.** The consumer of M2 is a person in Kyiv who plans around the P90 the poller stores at each alert start (later the app and the Lab 5 agent). A missed drift costs wrong P90 bands until someone notices: in Lab 2, a source switch inflated exactly this feature. A false alarm costs a Slack page, ten minutes of the 5.5 checklist and one retrain Job (~1 CPU-minute), and it teaches on-call to ignore the channel. Both rates were measured on 2,000 windows resampled from the 325 hold-out alerts, KS against the training reference. The shifted copy adds +2 to `oblasts_started_prev_5m` in 30% of rows, as a source that double-counts starts would. Multiplying by 1.8 is invisible, because 73% of the values are 0.
+
+| Window rows | p < 0.01: false alarm / detection | p < 0.05: false alarm / detection |
+|---|---|---|
+| 50 | 0.4% / 35% | 2.9% / 59% |
+| 100 | 1.6% / 72% | 5.2% / 89% |
+| 160 | 2.4% / 94% | 10.8% / 99% |
+
+**p < 0.01 with ≥ 50 rows** keeps a false page to about 1 in 60 windows at the replay size, while still catching the shift within two windows. At 0.05 the false pages triple to quadruple for +5 to +17 points of detection. False alarms grow with the window because the 2026 hold-out differs slightly from 2023–26 even on this feature (p = 0.14 over all 325 alerts): a large enough window will always find the gap. So the reference must move forward at each retrain; the threshold alone cannot absorb it. Real traffic is ~1.4 Kyiv alerts a day, so in production the same rule would run on a 30-day window (`DRIFT_WINDOW_MINUTES`), about 40 rows. There the 50-row floor would have to drop, and detection of this shift falls toward the 50-row line above. That is a known limit, written down here rather than hidden behind a 5-minute demo window.
 
 | Input drift | Performance | Action |
 |---|---|---|
@@ -619,25 +731,38 @@ The orchestrator and tracking server dominate the bill, not the model → self-h
 
 Retrieval makes each answer ~4× cheaper and shorter-tailed. A local model would remove the API bill but needs a GPU or a slow CPU server (7.1).
 
+**Serving (Lab 4), measured.** The LLM service costs **$0.00115 per `/v1/ask`** (10 eval questions on Minikube, the same tokens as Lab 3); `/v1/retrieve`, the ML service, the poller and the drift job make no paid calls. Every Gemini call increments `kyiv_llm_cost_usd_total`, which the dashboard shows.
+
+| Running the Lab 4 cluster | Laptop | AWS equivalent (eu-central-1, **A**) |
+|---|---|---|
+| Compute | 0 (Minikube 5 GB / 4 CPUs; pod requests 2.6 Gi) | the EKS line above: 2 × t3.medium (4 GB each) fit the 2.6 Gi of requests with room for Airflow, ~135 USD / month incl. control plane |
+| Gemini | ~4.75 USD / month at one question every 10 min | same |
+| Alert-triggered retrain | ~17 s of one CPU per page | negligible on the same nodes |
+| Images | 0 (built inside Minikube) | ECR < 1 USD (api 207 MB, jobs 308 MB, llm ~1 GB after the CPU-only fix) |
+
+The cluster adds nothing new to the bill: everything fits the nodes already priced for Airflow and MLflow.
+
 ### 6.8 Integration points
 
 | Party | Contract |
 |---|---|
 | Vadimkin dataset (upstream) | no SLA; files pinned by commit (`58ee75b` official, `346bcff` volunteer) and by DVC hash; columns `oblast, raion, hromada, level, started_at, finished_at, source` (official) / `region, started_at, finished_at, naive` (volunteer), UTC. A schema change fails `validate`; a stale or coarser file fails `quality_check` |
 | alerts.in.ua (upstream) | token; ≤ 8 req/min (hard limit 12), history 2/min → 25 oblasts take ~13 min; `month_ago` covers only the last 30 days, so the DAG `fetch_alerts_in_ua` runs on the 1st and 15th (gaps ≤ 17 days) and keeps every response as fetched; a month is built from the fetches whose window overlaps it (latest version of each alert id wins). Raion-level alerts name the raion in `location_title` (`location_raion` is empty) |
-| Ubilling live feed (upstream, Lab 4) | unofficial, no SLA or terms; ≤ 2 req/s; `source` pinned to `aiu` (the unnamed `default` can switch provider); `cachedat` checked; schema change → quality gate fails |
+| alerts.in.ua live feed (upstream, Lab 4) | `GET /v1/alerts/active.json`, token in the `Authorization` header, `If-Modified-Since` → 304 when nothing changed; only `alert_type = air_raid` is kept, folded to oblasts by `location_oblast_uid`; an empty list is treated as a glitch (Luhansk and Crimea have been on alert since 2022) and the poll fails instead of ending every alert; `live.feed_status` records the last good poll, and `forecast_6h` refuses state older than 10 min |
 | Telegram web preview (upstream) | DAG `ingest_telegram` 4× a day, incremental by last stored id; no contract or SLA; `t.me/s/<channel>?before=<id>` returns 20 posts of HTML, scraped at ≤ 1.25 req/s with a descriptive User-Agent; post id `<channel>/<id>` is stable; markup change → the parser returns 0 posts (smoke test) |
 | Gemini API (upstream, Lab 3) | Google GenAI SDK, paid tier; `GEMINI_API_KEY`; model id pinned (`gemini-3.8-flash`), price pinned with an expiry date in `configs/rag.yaml`; structured output by response schema; errors recorded per call, never raised mid-evaluation |
 | Feature tables (internal) | `features.m1_hourly`, `features.m2_alert`, keyed by time + `feature_version`; a new version is added alongside, never overwrites; training reads the DVC snapshot, serving (Lab 4) the same tables |
-| Model registry (internal → Lab 4) | names `kyiv-m1-start-risk`, `kyiv-m2-duration`; Lab 4 loads `models:/<name>@champion`; every version is tagged `data_version` and `git_commit`; clients set `MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false` |
-| API clients (downstream) | versioned JSON `/v1`; `model_version`, timestamps, `degraded`; breaking changes only in `/v2` |
+| Model registry (internal) | names `kyiv-m1-start-risk`, `kyiv-m2-duration`; the API resolves `@champion` (ConfigMap `MODEL_ALIAS`) to a version at start-up and serves that version until the next restart, so a promotion is alias move + `rollout restart`; every version is tagged `data_version` and `git_commit`; alert-trained versions carry `trigger=alert` and alias `challenger` only; clients set `MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false` |
+| API clients (downstream) | versioned JSON `/v1`: `POST /v1/predict/duration` and `/v1/predict/start-risk` take `{rows: [...], source}` (1–500 rows, unknown fields rejected with 422) and return `request_id`, `model`, `version`, `alias`, `git_commit`, predictions; `/health/ready` is 503 until both models load; breaking changes only in `/v2` |
+| Feast (internal, Lab 4) | entity `city` (`kyiv`); push sources `kyiv_state_push`, `alert_start_push` (online only); views keep the same column names as `features.*` so the drift job can compare an online row with the rebuilt one |
+| Slack (downstream, Lab 4) | incoming webhook from `.env` → Secret → Alertmanager `api_url_file`; one channel for all alerts; a failed post is retried by Alertmanager and logged, never blocks the retrain webhook |
 
 ### 6.9 Risks and uncertainties
 
 | Risk | Mitigation |
 |---|---|
 | upstream stale (official file stopped 2026-09-07) | freshness alarm; alerts.in.ua history (token); from Lab 4 the poller's own log |
-| live proxy is unofficial: can stop, rate-limit or change provider | pin `source=aiu`; backup `source=ual`; `cachedat` age check; switch to direct alerts.in.ua when the token arrives (same schema) |
+| live feed stops, rate-limits or returns an empty list | `If-Modified-Since` + 20 s cadence (3 of 8 req/min); an empty list fails the poll instead of ending every alert; `PollerFeedStale` after 2 min; `forecast_6h` refuses state older than 10 min; Ubilling relay as a documented manual fallback (same schema) |
 | permanent and non-air alerts in the live feed (Luhansk, Crimea, artillery) | filter `alert_type = air_raid`, drop permanent regions |
 | upstream semantics change (raion switch) | aggregation in preprocessing; raw-record PSI |
 | Telegram blocks scraping / changes markup | parser smoke test in gate; Telethon fallback |
@@ -648,6 +773,11 @@ Retrieval makes each answer ~4× cheaper and shorter-tailed. A local model would
 | Gemini model deprecated or re-routed, price change | pinned id + price with its source and end date in `configs/rag.yaml`; `llm_model_version` from the response is a tag on every run; re-run the evaluation set before switching |
 | LLM labels biased toward the answering model | labels from a different, stronger model plus the keyword rule; every disagreement reviewed by hand |
 | token blocked for rate limits | client-side limiter 8/min, `If-Modified-Since` |
+| laptop memory (16 GB): compose + Minikube + image builds | Docker Desktop 9 GB, Minikube 5 GB; one MLflow worker, MLflow job runner off; Airflow paused during image builds; requests sized to 2.6 Gi total |
+| a CPU-bound library oversubscribes a small node (OpenMP saw 10 CPUs in a 4-CPU node: M2 predict 2–3 s) | `OMP_NUM_THREADS=1` in the shared ConfigMap; per-request latency on the dashboard and `ApiLatencyHigh` |
+| drift monitor green but blind (no traffic, job not running) | `window_rows` and `newest_request_age` pushed every run; `DriftMonitorStale` on the push timestamp; the 50-row floor keeps a tiny window from paging |
+| the hook retrains on shifted data and someone promotes it blindly | the hook only registers `challenger`; promotion is manual after the 5.4 comparison (5.5) |
+| Prometheus and Pushgateway keep data in the pod (no volume) | acceptable locally: a restart loses the dashboard history, not the reports (MinIO) or the request log (Postgres); a PVC or managed Prometheus in the cloud variant |
 
 ## 7 Appendix
 
@@ -660,9 +790,9 @@ Retrieval makes each answer ~4× cheaper and shorter-tailed. A local model would
 | One binary label per night | arbitrary threshold, no timing | rejected → hourly M1 |
 | 12-h horizon issued at 10:00 / 22:00 (Lab 1–2 design) | skill sits in the first 1–2 hours; averaged over 12 h AUC 0.591, below the 0.60 guardrail (5.1) | replaced → 6 h every 6 h (AUC 0.610) |
 | Sliding 3-month training window | lost to the hour-of-day baseline in every test month (−2.9% Brier, AUC 0.542); too few starts, no seasonality (5.4) | rejected → expanding window, monthly retrain |
-| Feast as the feature store | 20 features from two tables, already built as of *t* by the pipeline (no join that could leak); another service on 4 GB | rejected; training reads the DVC snapshot, serving reads PostgreSQL |
+| Feast as the feature store | Lab 2: 20 features from two tables, already built as of *t* by the pipeline, and no online path → rejected. Lab 4 added online paths (poller at alert start, `forecast_6h` at issue time, the agent's `get_alert_features("now")`) that need the latest row per entity with a TTL. Feast 0.68 runs as a library on the existing Postgres (schema `feast`: SQL registry, online + offline store), so no new service. Push measured at 2.6 s for the first call (registry load), online read 0.33 s | **adopted for serving (Lab 4)**: views `kyiv_state` (TTL 7 h) and `alert_start_state` (TTL 1 day), entity `city`; training still reads the DVC snapshot, and the drift job compares the pushed online row with `features.m2_alert` (skew) |
 | Kafka + Spark | ~1.4 Kyiv alerts/day; 20 s polling is enough | rejected |
-| alerts.in.ua API directly for live alerts | official feed; needs a token (requested, not received) | Ubilling proxy (`source=aiu`, same schema) for now; switch when the token arrives |
+| Ubilling proxy for live alerts (no token) | unofficial relay of the same feed, no terms or SLA; it was the plan while the alerts.in.ua token was pending | replaced → alerts.in.ua `active.json` with the token (Lab 4) |
 | Local LLM with vLLM / llama.cpp instead of a hosted API | no GPU in the stack; a 7–8B model on the laptop CPU takes tens of seconds per answer and needs ~6 GB RAM next to Airflow and MLflow; the hosted Flash costs ~$0.001 per answer (6.7) | rejected → Gemini API, pinned id |
 | HNSW index on the embeddings | the query is always limited to a 3-h window; HNSW ranks first and filters after, so it can return fewer than k posts; exact ranking of a few hundred rows is milliseconds | rejected → btree on `posted_at` + exact cosine |
 | A stronger LLM (gemini-4-argon) as the answerer | ~2.7× Flash's price per token, and it produced the labels, so it cannot be graded fairly on them | used for labels only |
@@ -714,7 +844,27 @@ Retrieval makes each answer ~4× cheaper and shorter-tailed. A local model would
 
 ### 7.3 Serving, monitoring and drift
 
-*Placeholder — Lab 4.*
+**What runs:** commit `fa4a53a`; images built at `1583e72` (serving code unchanged since) and the LLM / jobs images rebuilt with the CPU-only and retrain fixes (README §8). M1 v6 and M2 v7 serve as `champion`; M2 v8 is the alert-trained `challenger`.
+
+| Evidence | Result | Where |
+|---|---|---|
+| Two services with health and predict endpoints, tagged with the commit | `/health` returns `git_commit`; ML service ready only with both models | README §8 |
+| Missing model | pod Running 0/1, readiness 503 with the registry error, EndpointSlice `ready=false`, old pod keeps serving | README §8 |
+| Promotion without rebuild | `champion` v7 → v6 → v7 via `make promote` + rollout restart; image tag unchanged | README §8 |
+| Drift replay | clean windows p = 0.83 / 0.075 (no alarm), shifted p = 1.6e-5 / 2.6e-5 (alarm) | README §8, 6.6 |
+| Threshold | p < 0.01, ≥ 50 rows: 2.4% false alarms, 94% detection at 160 rows | 6.6 |
+| Alert → person | Slack via Alertmanager ("Тривога" / "Відбій") | README §8 |
+| Alert → action (stretch) | Job `retrain-m2-ca87b8d10cd9`, v8 `@challenger` 24 s after firing; held-out tie with the champion → keep champion | README §8, 5.5 |
+| Live consumer | real Kyiv alert 2026-12-03 09:31 UTC → P50 54 min / P90 133 min stored by the poller | README §8 |
+| Latency, cold start | 6.3 table | 6.3 |
+
+**What surprised us:**
+- MLflow 3.16's job runner tripled the server's memory.
+- OpenMP oversubscription made a 1-ms tree model take seconds.
+- torch's CPU wheel still pulled 4.2 GB of CUDA packages through the lock file.
+- The first challenger was scored in-sample.
+
+All four are fixed, and each is in the commit history with its measured effect.
 
 ### 7.4 Milestones
 

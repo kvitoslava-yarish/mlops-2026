@@ -2,9 +2,9 @@
 
 Course project for KSE "Introduction to MLOps and ML System Design" (2026). The full design is in [docs/design.md](docs/design.md).
 
-**Status:** Lab 3. A retrieval + LLM component over Telegram posts (Air Force and a Kyiv monitoring channel): DVC-versioned corpus, pgvector index, Gemini with versioned prompts, a hand-reviewed evaluation set and five tracked runs ([§7](#7-lab-3-llm-over-air-force-and-kyiv-monitor-posts)). Lab 2: raw data versioned with DVC on MinIO, a monthly Airflow ETL with a quality gate, an Airflow DAG that archives the alerts.in.ua history twice a month, feature tables (v3), rule baselines vs trained models on a time split, MLflow tracking and registry with lineage, one-command reproduction. History runs 2022-03 … 2026-08 (official file) plus 2026-10 from the API, the first month of the red/yellow alert system. Runs locally with Docker Compose; built and tested on Apple Silicon.
+**Status:** Lab 4. The models and the RAG job serve on Minikube as two services (ML and LLM), with MLflow in the cluster. Around them: an alerts.in.ua poller with a transactional outbox (the live M2 consumer), a `forecast_6h` DAG, Feast for the online features, an Evidently drift CronJob, and Prometheus / Grafana / Alertmanager → Slack. A replayed shift fires the drift alert, and the alert retrains a challenger; `make k8s-up` brings everything up in one command ([§8](#8-lab-4-serving-on-minikube-monitoring-and-drift)). Lab 3: retrieval + Gemini over two Telegram channels with a hand-reviewed evaluation set ([§7](#7-lab-3-llm-over-air-force-and-kyiv-monitor-posts)). Lab 2: DVC-versioned data, monthly Airflow ETL with a quality gate, M1 / M2 vs baselines, MLflow registry with lineage, one-command reproduction. Built and tested on Apple Silicon.
 
-**Not built yet:** the live poller, the `forecast_6h` DAG and the API (Lab 4), including the real-time Telegram feed for M2; the Telegram features for M1/M2 and M3 (next).
+**Not built yet:** M3 (threat type) and Telegram features for M1 / M2; authentication on `/v1/*` and NetworkPolicies (design §6.4).
 
 ## Problem
 
@@ -194,7 +194,7 @@ run 2: manual__2025-06__20261024T205240  success
 - **Volunteer file** (commit `346bcff`): DVC-tracked for cross-checks only, not a pipeline source. It is oblast-level and splits alerts into ~1.3–1.8× more episodes than the official file, so mixing it in would change what the features mean.
 - **alerts.in.ua** (`ALERTS_IN_UA_TOKEN` in `.env`): 2026-10 onwards. `month_ago` only reaches 30 days back, so the Airflow DAG **`fetch_alerts_in_ua`** ([dags/fetch_alerts_in_ua.py](dags/fetch_alerts_in_ua.py)) saves every oblast's response, as returned, on the **1st and 15th at 00:30 UTC** (gaps ≤ 17 days). Each fetch is an immutable folder in the lake, `lake/raw/alerts_in_ua/month_ago_<fetch time>/<uid>.json`; a `check` task fails the run unless all 25 oblasts were saved. `extract` builds a month from the fetches whose 30-day window overlaps it (at most 4, chosen by folder name before downloading), de-duplicated by alert id (latest update wins); only complete fetches count as coverage, and a month they don't fully cover fails `extract` unless `ACCEPTED_GAPS` lists it. For an extra fetch, trigger the DAG in the UI. `make api-smoke` checks the token with one request. (The first fetch, 2026-11-04, is also kept under DVC in `data/api.dvc`.)
 - **Two alert levels from autumn 2026:** yellow = drone threat, red = missile / ballistic / massive attack. Both are sirens, so a Kyiv alert is red **or** yellow (same meaning as the history); the level is kept as `alert_level` on every episode. The new system declares about 3× more alerts, so from 2026-10 batches belong to a separate `two_level` regime and are compared only with each other ([design §5.2](docs/design.md#52-data)). 2026-09 has no consistent source; 2026-10 starts on Oct 4.
-- **Live alerts without a token** ([Ubilling Aerial Alerts API](https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi), `?source=aiu&raw`): the alerts.in.ua active-alerts feed relayed by Ubilling, with exact `started_at`, raion level and red/yellow `alert_level`; limit 2 req/s. Only current alerts, no history, so it does not replace `month_ago` for back-fill; it is the Lab 4 poller's source (backup `source=ual`). The `default` source is not used: its timestamps are `1970-01-01`.
+- **Live alerts** (Lab 4): alerts.in.ua `alerts/active.json` with the same token, polled every 20 s by the `alerts-poller` ([§8](#8-lab-4-serving-on-minikube-monitoring-and-drift)). Only current alerts, no history, so it does not replace `month_ago` for back-fill. (The tokenless Ubilling relay, the earlier plan, is no longer used.)
 
 ### Backfill result
 
@@ -434,12 +434,205 @@ make eval-prelabel   # data/eval/labels.csv pre-labels (Gemini + rule), then rev
 make llm-rule llm-baseline rag-eval-all   # 5 MLflow runs; needs GEMINI_API_KEY in .env
 ```
 
+## 8. Lab 4: serving on Minikube, monitoring and drift
+
+The registered models and the Lab 3 RAG job now run as two services on Minikube. MLflow runs in the cluster too, a CronJob watches the request log for drift, and Prometheus alerts reach Slack. Docker Compose stays the data platform (Postgres, MinIO, Airflow); pods reach it at `host.minikube.internal`. Topology and the drift loop: [design §6.1](docs/design.md#deployment-lab-4-as-running).
+
+| Component | Kind | What it does |
+|---|---|---|
+| `kyiv-alerts-api` | Deployment + NodePort 30080 | M1 + M2 loaded as `models:/<name>@champion`; `/v1/predict/duration`, `/v1/predict/start-risk`, `/health/{live,ready}`, `/metrics`; every request row logged to `monitoring.requests` |
+| `kyiv-alerts-llm` | Deployment | retrieval (e5-small + pgvector) + Gemini, configured only by `configs/rag.yaml` and `prompts/` (ConfigMaps); `/v1/ask`, `/v1/retrieve` |
+| `mlflow` | Deployment | `mlflow server --workers 1 --allowed-hosts mlflow,mlflow:5000,…`; same backend and artifact store as compose, so the same registry |
+| `alerts-poller` | Deployment | alerts.in.ua `active.json` every 20 s → `live.alerts` + `live.outbox` in one transaction → on a Kyiv start: features (pushed to Feast) → M2 → `serving.m2_predictions` |
+| `drift-monitor` | CronJob `*/5` | Evidently `DataDriftPreset` on the last 5 min of requests vs the M2 training split → Pushgateway; HTML report to MinIO |
+| `prometheus`, `pushgateway`, `alertmanager`, `grafana` | Deployments | rules → Slack; dashboard provisioned from [k8s/monitoring/kyiv-alerts.json](k8s/monitoring/kyiv-alerts.json) |
+| `drift-hook` (stretch) | Deployment + Role | Alertmanager webhook → creates Job `retrain-m2-<fingerprint>` → new version with alias `challenger` |
+| `forecast_6h` | Airflow DAG (compose) | 04/10/16/22 Kyiv: live state → Feast → `/v1/predict/start-risk` → `serving.m1_forecasts`; hour-of-day baseline with `degraded` if the API is down or the feed is stale |
+
+### Images
+
+Built inside Minikube's containerd, tagged with the short commit (a dirty tree is refused unless `ALLOW_DIRTY=1`). The commit is also baked in as `GIT_COMMIT` and returned by `/health`. Dependencies are pinned from `uv.lock` (`uv export --frozen --only-group image-<x>`), base `python:3.12.13-slim`, user 1000.
+
+```bash
+make k8s-images        # scripts/k8s_images.sh -> kyiv-alerts-{api,llm,jobs}:<git short sha>, kyiv-alerts-mlflow:3.16.1
+make k8s-deploy        # Secret from .env (never on disk), overlay .k8s-deploy with the tag, apply, wait
+make k8s-forward       # localhost: API 8000, LLM 8001, Grafana 3000, Prometheus 9090, Alertmanager 9093
+```
+
+| Image | Contents | Size |
+|---|---|---|
+| `kyiv-alerts-api` | fastapi, uvicorn, mlflow-skinny, scikit-learn 1.9.1, skops, psycopg2, prometheus-client | IMG_API |
+| `kyiv-alerts-llm` | fastapi, CPU-only torch, sentence-transformers, e5-small weights baked in (`HF_HUB_OFFLINE=1`), google-genai, pgvector | IMG_LLM |
+| `kyiv-alerts-jobs` | evidently 0.7.23, feast 0.68.0, mlflow-skinny, scikit-learn, boto3: poller, drift job, hook, retrain | IMG_JOBS |
+
+### Running
+
+```
+$ kubectl -n kyiv-alerts get pods,svc,cronjob   # 2026-12-03, after make k8s-deploy
+NAME                                   READY   STATUS      RESTARTS   AGE
+pod/alertmanager-545984cf6-xzmhj       1/1     Running     0          2m48s
+pod/alerts-poller-676f5cf74c-crq89     1/1     Running     0          2m48s
+pod/drift-hook-c6f8875c6-lnj4g         1/1     Running     0          2m48s
+pod/drift-monitor-29938175-c45xc       0/1     Completed   0          119s
+pod/grafana-5f4b864cf7-l4t8c           1/1     Running     0          2m48s
+pod/kyiv-alerts-api-55778b8b88-x8dwc   1/1     Running     0          2m48s
+pod/kyiv-alerts-llm-5bccdf458c-sk6g2   1/1     Running     0          59s
+pod/mlflow-646dbb445-vc8dc             1/1     Running     0          59s
+pod/prometheus-75858f85dd-b42cr        1/1     Running     0          2m48s
+pod/pushgateway-5c98b5dbcd-nplcj       1/1     Running     0          2m48s
+
+NAME                      TYPE           CLUSTER-IP       EXTERNAL-IP              PORT(S)          AGE
+service/alertmanager      NodePort       10.107.83.238    <none>                   9093:30093/TCP   2m49s
+service/alerts-poller     ClusterIP      10.108.94.50     <none>                   9100/TCP         2m49s
+service/drift-hook        ClusterIP      10.103.237.251   <none>                   8000/TCP         2m49s
+service/grafana           NodePort       10.110.96.157    <none>                   3000:30300/TCP   2m49s
+service/kyiv-alerts-api   NodePort       10.108.62.26     <none>                   8000:30080/TCP   2m49s
+service/kyiv-alerts-llm   ClusterIP      10.101.208.65    <none>                   8000/TCP         2m49s
+service/minio             ExternalName   <none>           host.minikube.internal   <none>           2m49s
+service/mlflow            ClusterIP      10.106.173.81    <none>                   5000/TCP         2m49s
+service/prometheus        NodePort       10.99.121.170    <none>                   9090:30090/TCP   2m49s
+service/pushgateway       ClusterIP      10.102.106.54    <none>                   9091/TCP         2m49s
+service/warehouse-db      ExternalName   <none>           host.minikube.internal   <none>           2m49s
+
+NAME                          SCHEDULE      TIMEZONE   SUSPEND   ACTIVE   LAST SCHEDULE   AGE
+cronjob.batch/drift-monitor   */5 * * * *   <none>     False     0        2m              2m49s
+```
+
+### A missing model keeps the pod out of traffic
+
+Deploying with an alias that does not exist (the old pod stays and keeps serving; the rollout stalls):
+
+```
+$ kubectl -n kyiv-alerts set env deploy/kyiv-alerts-api MODEL_ALIAS=does-not-exist
+$ kubectl -n kyiv-alerts get pods -l app=kyiv-alerts-api
+NAME                               READY   STATUS    RESTARTS   AGE
+kyiv-alerts-api-55778b8b88-x8dwc   1/1     Running   0          5m14s
+kyiv-alerts-api-6bfc9fdfb6-qj62w   0/1     Running   0          82s
+
+$ kubectl -n kyiv-alerts get endpointslices -l kubernetes.io/service-name=kyiv-alerts-api
+ADDR                     READY
+10.244.0.7,10.244.0.15   true,false
+
+$ kubectl -n kyiv-alerts describe pod/kyiv-alerts-api-6bfc9fdfb6-qj62w | events
+  Warning  Unhealthy  82s (x2 over 82s)  kubelet            spec.containers{api}: Readiness probe failed: Get "http://10.244.0.15:8000/health/ready": dial tcp 10.244.0.15:8000: connect: connection refused
+  Warning  Unhealthy  2s (x17 over 77s)  kubelet            spec.containers{api}: Readiness probe failed: HTTP probe failed with statuscode: 503
+
+$ kubectl exec pod/kyiv-alerts-api-6bfc9fdfb6-qj62w -- curl /health/ready
+503 {"status":"not ready","reason":"RestException: INVALID_PARAMETER_VALUE: Registered model alias does-not-exist not found.","alias":"does-not-exist","git_commit":"1583e72","models":{}}
+
+$ kubectl logs pod/kyiv-alerts-api-6bfc9fdfb6-qj62w | tail -2
+2026-12-03 09:39:06,633 WARNING kyiv-alerts-api not ready, retry in 10.0s: RestException: INVALID_PARAMETER_VALUE: Registered model alias does-not-exist not found.
+2026-12-03 09:39:16,672 WARNING kyiv-alerts-api not ready, retry in 10.0s: RestException: INVALID_PARAMETER_VALUE: Registered model alias does-not-exist not found.
+```
+
+The new pod is `Running` but never `Ready`. The EndpointSlice lists it with `ready=false`, so the Service sends it no traffic. The liveness probe (`/health/live`) keeps passing, so Kubernetes does not restart a pod that is only waiting for the registry, and the loader retries every 10 s. Reverted with `kubectl set env deploy/kyiv-alerts-api MODEL_ALIAS-`.
+
+### Promotion is an alias move, not a rebuild
+
+```
+$ kubectl get deploy kyiv-alerts-api -o jsonpath=.image
+kyiv-alerts-api:1583e72
+$ curl /health
+{"ready":true,"error":"","alias":"champion","git_commit":"1583e72","models":{"duration":{"model":"kyiv-m2-duration","version":"7"},"start_risk":{"model":"kyiv-m1-start-risk","version":"6"}}}
+
+$ make promote MODEL=kyiv-m2-duration VERSION=6
+kyiv-m2-duration@champion: v7 -> v6
+$ kubectl -n kyiv-alerts rollout restart deploy/kyiv-alerts-api && rollout status
+deployment.apps/kyiv-alerts-api restarted
+deployment "kyiv-alerts-api" successfully rolled out
+$ kubectl get deploy kyiv-alerts-api -o jsonpath=.image
+kyiv-alerts-api:1583e72
+$ curl /health
+{"ready":true,"error":"","alias":"champion","git_commit":"1583e72","models":{"duration":{"model":"kyiv-m2-duration","version":"6"},"start_risk":{"model":"kyiv-m1-start-risk","version":"6"}}}
+
+# restore
+kyiv-m2-duration@champion: v6 -> v7
+deployment.apps/kyiv-alerts-api restarted
+deployment "kyiv-alerts-api" successfully rolled out
+{"ready":true,"error":"","alias":"champion","git_commit":"1583e72","models":{"duration":{"model":"kyiv-m2-duration","version":"7"},"start_risk":{"model":"kyiv-m1-start-risk","version":"6"}}}
+```
+
+Same image (`1583e72`) before and after; M2 went v7 → v6 by moving `champion` and restarting the Deployment, then back to v7 the same way. Who may do this, and when: [design §5.5](docs/design.md#55-human-in-the-loop).
+
+### The live path on a real alert
+
+On 2026-12-03 alerts.in.ua reported Kyiv City under alert from 09:31:30 UTC. On its first poll after deploy, the poller wrote the start to `live.alerts` and an `alert_started` event to `live.outbox` in one transaction. The worker drained it and called M2 v7 in the cluster:
+
+```
+alert_started|Kyiv City|done|1
+2026-12-03 09:31:30.906+00 | p50_min 54.4 | p90_min 133.1 | model_version 7
+```
+
+The outbox retries a failed event with jittered backoff and dead-letters it after 8 attempts (`OutboxDeadLetters`). A start older than 30 min (the poller was down) is recorded but not predicted.
+
+### One-command bring-up
+
+```bash
+make k8s-up    # scripts/bringup.sh
+```
+
+Steps, each skipped when already done:
+1. `make up` (compose platform).
+2. The champion models: if missing, bootstrap via data → backfill → snapshot → train.
+3. The pgvector index (if missing).
+4. `feast apply`.
+5. `minikube start --memory=5120 --cpus=4`.
+6. Images: skipped when present at this commit.
+7. Secret from `.env`, deploy, wait for every rollout.
+8. Airflow scheduler joins the `minikube` network; Variable `ml_api_url`.
+9. Smoke requests to `/v1/predict/duration` and `/v1/ask`.
+10. `kubectl get pods,svc` and the elapsed time.
+
+BRINGUP
+
+### Lab 4: monitoring and alerts
+
+Every M2 request row is logged to `monitoring.requests` with its features, prediction, `source` and model version. The `drift-monitor` CronJob runs every 5 minutes. It compares the last 5 minutes of requests with the M2 training split (1,413 alerts, 2023-01 … 2026-02) using Evidently `DataDriftPreset`: KS for numeric features, chi² for `weekday` / `is_night`, plus prediction drift on P50 / P90. It also joins labels for alerts that have ended (P90 kept, pinball) and pushes everything to the Pushgateway; the HTML report goes to `s3://lake/monitoring/reports/`. Prometheus rules ([k8s/monitoring/rules.yml](k8s/monitoring/rules.yml)) page through Alertmanager to Slack. The full table, schedule and reasons are in [design §6.6](docs/design.md#66-monitoring-and-alarms).
+
+**What pages, and why only one feature.** The 2026 hold-out already differs from the training years on 6 of 10 features (alerts became more frequent), so the drifted-column share is shown but never paged. The watched feature is `oblasts_started_prev_5m`: it is stable on clean hold-out traffic (p = 0.14 over all 325 alerts), and it is the feature a source change moves first (Lab 2's volunteer file counted 1.3–1.8× more episodes).
+
+**Threshold.** KS p < 0.01 on the watched feature, with ≥ 50 rows in the window. The consumer is a person in Kyiv planning around the P90 the poller stores at each alert start. A missed drift means wrong P90 bands until someone notices. A false page costs ten minutes of the on-call checklist and one retrain Job, and teaches people to ignore the channel. Measured on 2,000 resampled hold-out windows of 160 rows (the replay size): p < 0.01 gives 2.4% false alarms and catches the documented shift 94% of the time; p < 0.05 would quadruple false alarms (10.8%) for +5 points. With real traffic (~1.4 Kyiv alerts a day) the window would have to be ~30 days and detection would be lower; [design §6.6](docs/design.md#66-monitoring-and-alarms) has the whole table and that limit.
+
+**The documented shift** ([monitoring/replay.py](src/kyiv_alerts/monitoring/replay.py), `make replay`): hold-out alerts (2026-03 … 08) sent to `/v1/predict/duration`, 160 rows per 5-minute window, 8 rows per request. Two clean windows, then two shifted ones where 30% of rows get +2 on `oblasts_started_prev_5m`, as a feed that double-counts starts would. Every request is logged (`source` = `replay-clean` / `replay-shifted`). Run of 2026-12-03, 10:00–10:20 UTC:
+
+| Drift run (UTC) | Window | Rows | KS p, watched feature | Drifted share (all 12 columns) | Alarm |
+|---|---|---|---|---|---|
+| 10:05 | clean 1 | 152 | 0.834 | 0.50 | no |
+| 10:10 | clean 2 | 160 | 0.075 | 0.58 | no |
+| 10:15 | shifted 1 (45 of 160 rows shifted) | 160 | 1.6 × 10⁻⁵ | 0.67 | **`DriftWatchedFeature` firing 10:15:18** |
+| 10:20 | shifted 2 (49 of 160) | 152 | 2.6 × 10⁻⁵ | 0.67 | still firing (same alert, no second Job) |
+
+Quality on the labelled rows of the first clean window: P90 kept 91.4%, P90 pinball 16.4 (hold-out in Lab 2: 92.3%, 14.7). Latency during the replay: p50 254 ms, p95 323 ms at the client; 0.25 / 0.30 s at the server.
+
+**Dashboard** (Grafana http://localhost:3000 after `make k8s-forward`, folder "kyiv-alerts", anonymous read-only):
+
+GRAFANA_SCREENSHOT
+
+**The alert reaches a person (Slack):**
+
+SLACK_SCREENSHOT
+
+### Stretch: the alert retrains a challenger
+
+Alertmanager routes `DriftWatchedFeature` to Slack *and* to a webhook ([monitoring/hook.py](src/kyiv_alerts/monitoring/hook.py)). The hook creates a Kubernetes Job named after the alert fingerprint, using a ServiceAccount whose Role allows only `create` / `get` on `jobs`. A repeat of the same alert gets 409 and is ignored. The Job ([monitoring/retrain.py](src/kyiv_alerts/monitoring/retrain.py)) trains M2 on the training split plus the labelled requests of the last 6 hours, scores challenger and champion on the newest 30% of those requests (held out), and registers the result as **`challenger`**. It never touches `champion`.
+
+```
+10:15:18  Prometheus  DriftWatchedFeature firing (p = 1.6e-5, 160 rows)
+10:15:28  drift-hook  alert DriftWatchedFeature ca87b8d10cd98048 -> created
+10:15:42  Job retrain-m2-ca87b8d10cd9 (17 s): registered kyiv-m2-duration v8 @challenger (champion untouched)
+          v8 tags: trigger=alert, alert_fingerprint=ca87b8d10cd98048, git_commit=1583e72,
+                   data_version=warehouse:features.m2_alert[train]+monitoring.requests[6h]@2026-12-03T10:15Z
+```
+
+What on-call sees next: the first run scored v8 on the rows it had trained on (in-sample P90 pinball 11.8). That flattered it, so `retrain.py` now holds out the newest 30% of the window. On the same window the held-out comparison is a tie: challenger P90 pinball 16.53 vs champion 16.51, P90 kept 85.7% vs 84.7%. That is the "keep the champion" branch of the checklist in [design §5.5](docs/design.md#55-human-in-the-loop). The shifted rows carry inflated feature values with real labels, so a retrain on them cannot learn anything better.
+
 ## Repository
 
 ```
 dags/alerts_etl.py                 Airflow DAG, monthly batch (thin wrapper over kyiv_alerts.etl.pipeline)
 dags/fetch_alerts_in_ua.py         Airflow DAG, archives the alerts.in.ua history on the 1st and 15th
 dags/ingest_telegram.py            Airflow DAG, new Telegram posts 4× a day → lake, telegram.posts, pgvector
+dags/forecast_6h.py                Airflow DAG, M1 forecast at 04/10/16/22 Kyiv through the ML service (baseline if down)
 src/kyiv_alerts/
   config.py, batch.py, storage.py  shared basics: settings, the monthly batch, MinIO access
   sources/                         upstream sources (pinned dataset, alerts.in.ua, Telegram preview)
@@ -447,13 +640,19 @@ src/kyiv_alerts/
   features.py                      feature formulas, shared by ETL, training and (Lab 4) serving
   etl/                             the DAG steps: pipeline, validate, clean, warehouse, quality,
                                    snapshot; sql/warehouse.sql
-  training/                        train, models, metrics, tracking (TrackedRun), lineage, reproduce
+  training/                        train, models, metrics, tracking (TrackedRun), lineage, reproduce, promote
+  serving/                         Lab 4: api (ML service), llm_api, poller (outbox), forecast, online (Feast)
+  monitoring/                      Lab 4: drift (Evidently CronJob), replay, hook (alert → Job), retrain
+  agent/                           Lab 5: loop, tools, evaluate
 configs/train.yaml                 split dates and hyperparameters
 configs/rag.yaml                   corpus, chunking, retrieval, embedding models, LLM and prices
+configs/agent.yaml                 Lab 5 agent: model, temperatures, tool allowlist, budget
+feature_repo/                      Feast definitions (entity city, kyiv_state, alert_start_state)
+k8s/                               Lab 4 manifests (kustomize): services, MLflow, CronJob, monitoring/, stretch/
 prompts/                           versioned prompt files (answer, baseline, label); sha256 logged per run
 data/eval/                         evaluation windows and reviewed labels (committed)
-scripts/                           seeding, bad batch, Airflow run / backfill helpers
-docker/, docker-compose.yml        local stack (Airflow, MLflow images, Postgres init)
+scripts/                           seeding, bad batch, Airflow helpers; bringup, k8s_images, k8s_deploy, k8s_forward
+docker/, docker-compose.yml        local stack (Airflow, MLflow images, Postgres init); docker/{api,llm,jobs} Lab 4 images
 data/raw.dvc, data/features.dvc,   data versions (contents live in the DVC remote)
   data/api.dvc, data/corpus.dvc
 docs/design.md                     design document
@@ -474,3 +673,8 @@ tests/                             unit tests (no Docker needed): make test
 | LLM component evaluated | `make rag-eval-all` logs hit@k, MRR and answer F1 for three embedding models next to the rule and no-retrieval baselines, on 40 windows with hand-reviewed labels ([§7](#7-lab-3-llm-over-air-force-and-kyiv-monitor-posts)) | Lab 3 |
 | Prompts versioned | prompts are files in [prompts/](prompts/); every run in `kyiv-llm-rag` carries `prompt_*_sha256`, `eval_set_sha256`, `data_version` (corpus) and `git_commit` | Lab 3 |
 | Cost and latency recorded | every LLM run logs tokens (input, output, thinking), `cost_usd`, `cost_usd_per_call` and latency p50 / p95 over 40 calls ([§7](#results-mlflow-experiment-kyiv-llm-rag-commit-3039de4)) | Lab 3 |
+| Model served with health checks | two images tagged with the commit (`/health` shows it); readiness fails with a missing model and the pod gets no traffic, output in [§8](#a-missing-model-keeps-the-pod-out-of-traffic) | Lab 4 |
+| Model loaded by registry alias | `champion` moved v7 → v6 → v7 with `make promote` + rollout restart, same image ([§8](#promotion-is-an-alias-move-not-a-rebuild)) | Lab 4 |
+| Monitoring live | Grafana dashboard over ≥ 2 drift windows plus serving and poller panels; Prometheus rules for drift, quality, freshness, API and poller ([§8](#lab-4-monitoring-and-alerts)) | Lab 4 |
+| Drift alert reaches a human | documented shift replayed through `/predict` fires `DriftWatchedFeature` → Slack; threshold justified with measured false-alarm and detection rates ([§8](#lab-4-monitoring-and-alerts)) | Lab 4 |
+| One-command bring-up | `make k8s-up` from a clean clone, timed ([§8](#one-command-bring-up)) | Lab 4 |
