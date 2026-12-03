@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import mlflow
+import numpy as np
 import pandas as pd
 import yaml
 from mlflow.models import infer_signature
@@ -19,6 +20,7 @@ from kyiv_alerts.training.train import TRUSTED_TYPES
 
 log = logging.getLogger("retrain-m2")
 CHALLENGER = "challenger"
+EVAL_SHARE, MIN_EVAL = 0.3, 30
 
 
 def recent_labelled(conn, now: datetime, hours: float) -> pd.DataFrame:
@@ -28,9 +30,9 @@ def recent_labelled(conn, now: datetime, hours: float) -> pd.DataFrame:
                     " ORDER BY event_time, ts DESC", (now - timedelta(hours=hours),))  # fmt: skip
         rows = cur.fetchall()
     y = labels(conn, [t for t, _ in rows])
-    data = [{**{f: float(feat[f]) for f in M2_FEATURES}, M2_LABEL: float(y[t])}
+    data = [{"event_time": t, **{f: float(feat[f]) for f in M2_FEATURES}, M2_LABEL: float(y[t])}
             for t, feat in rows if t in y]  # fmt: skip
-    return pd.DataFrame(data, columns=[*M2_FEATURES, M2_LABEL])
+    return pd.DataFrame(data, columns=["event_time", *M2_FEATURES, M2_LABEL])
 
 
 def main() -> None:
@@ -46,14 +48,24 @@ def main() -> None:
         recent = recent_labelled(conn, now, hours)
     finally:
         conn.close()
-    train = pd.concat([base, recent], ignore_index=True)
+    # the newest EVAL_SHARE of the labelled window is held out: scoring the challenger on rows
+    # it trained on would flatter it next to the champion (one row per alert, so no overlap)
+    recent = recent.sort_values("event_time", ignore_index=True)
+    n_eval = int(len(recent) * EVAL_SHARE)
+    fit_part, eval_part = recent.iloc[: len(recent) - n_eval], recent.iloc[len(recent) - n_eval :]
+    train = pd.concat([base, fit_part], ignore_index=True)
     model = QuantilePair(params=cfg["m2"]["model"], random_state=cfg["seed"])
     model.fit(train[M2_FEATURES], train[M2_LABEL])
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
     scores = {}
-    if len(recent):  # how the champion's training set alone vs the retrained model fit the window
-        pred = model.predict(recent[M2_FEATURES])
-        y = recent[M2_LABEL].to_numpy()
-        scores = {f"recent_{k}": v for k, v in metrics.m2_scores(y, pred[:, 0], pred[:, 1]).items()}
+    if n_eval >= MIN_EVAL:
+        y, X = eval_part[M2_LABEL].to_numpy(), eval_part[M2_FEATURES].astype("float64")
+        champion = mlflow.pyfunc.load_model(f"models:/{name}@champion")
+        preds = {"challenger": model.predict(X),
+                 "champion": np.asarray(champion.predict(X), dtype=float)}  # fmt: skip
+        for who, p in preds.items():
+            for k, v in metrics.m2_scores(y, p[:, 0], p[:, 1]).items():
+                scores[f"eval_{k}_{who}"] = v
     example = train[M2_FEATURES].head(5).astype("float64")
     tags = {
         "git_commit": os.getenv("GIT_COMMIT", "unknown"),
@@ -62,11 +74,10 @@ def main() -> None:
         "feature_version": FEATURE_VERSION, "model_family": "m2", "trigger": "alert",
         "alert_name": os.getenv("ALERT_NAME", "manual"), "alert_fingerprint": fingerprint,
     }  # fmt: skip
-    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
     with TrackedRun(name, f"m2-retrain-{fingerprint[:8]}", tags) as run:
         params = {f"m2.model.{k}": v for k, v in cfg["m2"]["model"].items()}
         run.log_params({"seed": cfg["seed"], "n_reference": len(base), "n_recent": len(recent),
-                        "recent_hours": hours, **params})  # fmt: skip
+                        "n_eval": n_eval, "recent_hours": hours, **params})  # fmt: skip
         run.log_metrics({"n_train": len(train), **scores})
         version = run.log_sklearn_model(
             model, registered_name=name, signature=infer_signature(example, model.predict(example)),

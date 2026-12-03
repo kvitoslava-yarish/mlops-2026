@@ -163,10 +163,12 @@ class Worker:
         done = 0
         for _ in range(limit):
             with conn, conn.cursor() as cur:
+                # the database clock, as the column default: with the poll's `now` (taken before
+                # the insert) a new event waited one poll interval, +20 s on M2's budget
                 cur.execute("SELECT event_id, kind, oblast, alert_start, event_time, attempts"
                             " FROM live.outbox WHERE status = 'pending'"
-                            " AND next_attempt_at <= %s ORDER BY created_at"
-                            " LIMIT 1 FOR UPDATE SKIP LOCKED", (now,))  # fmt: skip
+                            " AND next_attempt_at <= now() ORDER BY created_at"
+                            " LIMIT 1 FOR UPDATE SKIP LOCKED")  # fmt: skip
                 row = cur.fetchone()
                 if row is None:
                     break
