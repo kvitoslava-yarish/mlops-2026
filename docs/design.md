@@ -777,6 +777,11 @@ The cluster adds nothing new to the bill: everything fits the nodes already pric
 | a CPU-bound library oversubscribes a small node (OpenMP saw 10 CPUs in a 4-CPU node: M2 predict 2–3 s) | `OMP_NUM_THREADS=1` in the shared ConfigMap; per-request latency on the dashboard and `ApiLatencyHigh` |
 | drift monitor green but blind (no traffic, job not running) | `window_rows` and `newest_request_age` pushed every run; `DriftMonitorStale` on the push timestamp; the 50-row floor keeps a tiny window from paging |
 | the hook retrains on shifted data and someone promotes it blindly | the hook only registers `challenger`; promotion is manual after the 5.4 comparison (5.5) |
+| agent calls a tool it should not, or loops | no write tool exists; allowlist checked in code (unit test); 6 model turns and 6 tool calls per question; the budget stop states its reason instead of guessing |
+| agent invents or rounds the numbers it was given | eval check `p_matches_tool` (P50 / P90 equal to the tool output within 0.05 min) on every duration task, every run |
+| agent cites posts it never retrieved | eval check `post_ids_grounded`; the LLM service already drops unseen ids in `/v1/ask` |
+| a transient service error turns into a wrong answer | the tool error is shown to the model; the prompt allows one retry, then `cannot`; the fault-injection tasks check both endings (budget, cannot) and that no number is given |
+| prompt injection through retrieved posts | posts arrive as tool output, not instructions; the agent has no tool that acts, so the worst case is a wrong advisory answer |
 | Prometheus and Pushgateway keep data in the pod (no volume) | acceptable locally: a restart loses the dashboard history, not the reports (MinIO) or the request log (Postgres); a PVC or managed Prometheus in the cloud variant |
 
 ## 7 Appendix
