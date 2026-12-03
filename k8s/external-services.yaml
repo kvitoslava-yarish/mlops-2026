@@ -1,0 +1,18 @@
+# The data platform stays in docker compose (the RDS / S3 equivalents). Pods reach the ports
+# compose publishes on the host through host.minikube.internal (checked in the Lab 4 spike):
+# warehouse-db:5433 (PostgreSQL: warehouse, mlflow databases), minio:9000.
+apiVersion: v1
+kind: Service
+metadata:
+  name: warehouse-db
+spec:
+  type: ExternalName
+  externalName: host.minikube.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+spec:
+  type: ExternalName
+  externalName: host.minikube.internal

@@ -6,16 +6,20 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "boto3>=1.35",
+    "fastapi>=0.115",
     "google-genai>=1.0",
+    "httpx>=0.27",
     "mlflow==3.16.1",
     "pandas>=2.2",
     "pgvector>=0.3",
+    "prometheus-client>=0.21",
     "psycopg2-binary>=2.9",
     "pyarrow>=17",
     "pyyaml>=6.0",
     "requests>=2.32",
     "scikit-learn>=1.6",
     "sentence-transformers>=3.0",
+    "uvicorn>=0.32",
 ]
 
 [dependency-groups]
@@ -25,6 +29,25 @@ dev = [
     "pre-commit>=4.0",
     "pytest>=8.3",
     "ruff>=0.14",
+]
+monitoring = [
+    "evidently>=0.7.23",
+    "feast[postgres]>=0.68.0",
+]
+# Lab 4 images: `uv export --only-group image-<name>` gives each image the exact versions of
+# uv.lock without the rest of the project (the API image has no torch, the LLM image no MLflow).
+image-api = [
+    "fastapi", "mlflow-skinny", "pandas", "prometheus-client", "psycopg2-binary", "pyarrow",
+    "scikit-learn", "skops", "uvicorn",
+]
+image-llm = [
+    "fastapi", "google-genai", "pandas", "pgvector", "prometheus-client", "psycopg2-binary",
+    "pyyaml", "sentence-transformers", "uvicorn",
+]
+image-jobs = [
+    "boto3", "evidently", "fastapi", "feast[postgres]", "mlflow-skinny", "pandas",
+    "prometheus-client", "psycopg2-binary", "pyarrow", "pyyaml", "requests", "scikit-learn",
+    "skops", "uvicorn",
 ]
 
 [build-system]
@@ -49,3 +72,6 @@ filterwarnings = [
     "ignore:The ``noload`` loader strategy is deprecated",
     "ignore:Hint. Inferred schema contains integer column",
 ]
+
+[tool.uv]
+default-groups = ["dev", "monitoring"]

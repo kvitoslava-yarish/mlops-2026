@@ -1,0 +1,56 @@
+# LLM service: thin. Retrieval (e5 encoder + pgvector) in-process, generation = Gemini API.
+# configs/rag.yaml and the prompt files come from ConfigMaps built from the same files Lab 3
+# evaluated; the readiness probe stays red without the key, the index or the encoder.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kyiv-alerts-llm
+  labels: {app: kyiv-alerts-llm}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: kyiv-alerts-llm}
+  template:
+    metadata:
+      labels: {app: kyiv-alerts-llm}
+    spec:
+      containers:
+        - name: llm
+          image: kyiv-alerts-llm:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: RAG_CONFIG, value: /app/configs/rag.yaml}
+            - name: WAREHOUSE_DSN
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: WAREHOUSE_DSN}}
+            - name: GEMINI_API_KEY
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: GEMINI_API_KEY}}
+          ports:
+            - {name: http, containerPort: 8000}
+          volumeMounts:
+            - {name: rag-config, mountPath: /app/configs/rag.yaml, subPath: rag.yaml}
+            - {name: prompts, mountPath: /app/prompts}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 10
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 200m, memory: 768Mi}
+            limits: {memory: 1536Mi}
+      volumes:
+        - name: rag-config
+          configMap: {name: rag-config}
+        - name: prompts
+          configMap: {name: rag-prompts}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kyiv-alerts-llm
+spec:
+  selector: {app: kyiv-alerts-llm}
+  ports:
+    - {name: http, port: 8000, targetPort: http}

@@ -1,0 +1,37 @@
+# Drift + quality of the M2 request log: reference = M2 training rows, current = the last
+# DRIFT_WINDOW_MINUTES of /v1/predict/duration requests. Metrics -> Pushgateway, HTML -> MinIO.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: drift-monitor
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels: {app: drift-monitor}
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: drift
+              image: kyiv-alerts-jobs:dev
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "kyiv_alerts.monitoring.drift"]
+              envFrom:
+                - configMapRef: {name: kyiv-alerts-config}
+              env:
+                - name: WAREHOUSE_DSN
+                  valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: WAREHOUSE_DSN}}
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: AWS_ACCESS_KEY_ID}}
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: AWS_SECRET_ACCESS_KEY}}
+              resources:
+                requests: {cpu: 200m, memory: 384Mi}
+                limits: {memory: 1Gi}

@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: kyiv-alerts
+    folder: kyiv-alerts
+    type: file
+    disableDeletion: true
+    options: {path: /var/lib/grafana/dashboards}

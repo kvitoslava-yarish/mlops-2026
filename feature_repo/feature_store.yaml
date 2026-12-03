@@ -1,0 +1,29 @@
+# Feast on the warehouse PostgreSQL: SQL registry, online store and offline store in schema feast.
+# FEAST_PG_* are set from WAREHOUSE_DSN by kyiv_alerts.serving.online (host, pods, Airflow).
+project: kyiv_alerts
+provider: local
+registry:
+  registry_type: sql
+  path: postgresql+psycopg://${FEAST_PG_USER}:${FEAST_PG_PASSWORD}@${FEAST_PG_HOST}:${FEAST_PG_PORT}/${FEAST_PG_DB}?options=-csearch_path%3Dfeast
+  cache_ttl_seconds: 60
+  sqlalchemy_config_kwargs:
+    pool_pre_ping: true
+online_store:
+  type: postgres
+  host: ${FEAST_PG_HOST}
+  port: ${FEAST_PG_PORT}
+  database: ${FEAST_PG_DB}
+  db_schema: feast
+  user: ${FEAST_PG_USER}
+  password: ${FEAST_PG_PASSWORD}
+  sslmode: disable
+offline_store:
+  type: postgres
+  host: ${FEAST_PG_HOST}
+  port: ${FEAST_PG_PORT}
+  database: ${FEAST_PG_DB}
+  db_schema: feast
+  user: ${FEAST_PG_USER}
+  password: ${FEAST_PG_PASSWORD}
+  sslmode: disable
+entity_key_serialization_version: 3

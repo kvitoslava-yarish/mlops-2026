@@ -1,0 +1,44 @@
+# alerts.in.ua active.json every 20 s -> live.alerts + live.outbox (one transaction) -> on a
+# Kyiv start: M2 features -> Feast online store -> /v1/predict/duration -> serving.m2_predictions.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alerts-poller
+  labels: {app: alerts-poller}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: alerts-poller}
+  template:
+    metadata:
+      labels: {app: alerts-poller}
+    spec:
+      containers:
+        - name: poller
+          image: kyiv-alerts-jobs:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "kyiv_alerts.serving.poller"]
+          envFrom:
+            - configMapRef: {name: kyiv-alerts-config}
+          env:
+            - name: WAREHOUSE_DSN
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: WAREHOUSE_DSN}}
+            - name: ALERTS_IN_UA_TOKEN
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: ALERTS_IN_UA_TOKEN}}
+            - name: SLACK_WEBHOOK_URL
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: SLACK_WEBHOOK_URL}}
+          ports:
+            - {name: metrics, containerPort: 9100}
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 768Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alerts-poller
+spec:
+  selector: {app: alerts-poller}
+  ports:
+    - {name: metrics, port: 9100, targetPort: metrics}

@@ -1,0 +1,50 @@
+# Plain manifests + kustomize. Deployed through scripts/k8s_deploy.sh, which creates the Secret
+# from .env and writes the overlay k8s/.deploy: image tags = git commit, ConfigMaps rag-config
+# and rag-prompts from configs/rag.yaml and prompts/ (kustomize cannot read outside k8s/).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kyiv-alerts
+resources:
+  - namespace.yaml
+  - external-services.yaml
+  - mlflow.yaml
+  - api.yaml
+  - llm.yaml
+  - poller.yaml
+  - drift-cronjob.yaml
+  - monitoring/prometheus.yaml
+  - monitoring/pushgateway.yaml
+  - monitoring/alertmanager.yaml
+  - monitoring/grafana.yaml
+  - stretch/drift-hook.yaml
+configMapGenerator:
+  - name: kyiv-alerts-config   # fixed name: the retrain Job created by the hook refers to it
+    options: {disableNameSuffixHash: true}
+    literals:
+      - MODEL_M1=kyiv-m1-start-risk
+      - MODEL_M2=kyiv-m2-duration
+      - MODEL_ALIAS=champion
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false
+      - S3_ENDPOINT_URL=http://minio:9000
+      - LAKE_BUCKET=lake
+      - ML_API_URL=http://kyiv-alerts-api:8000
+      - PUSHGATEWAY_URL=pushgateway:9091
+      - POLL_SECONDS=20
+      - POLLER_NOTIFY=1            # Kyiv start/end + M2 prediction to the Slack channel
+      - DRIFT_WINDOW_MINUTES=5
+      - DRIFT_MIN_ROWS=50
+      - DRIFT_P_THRESHOLD=0.01
+      - DRIFT_WATCHED=oblasts_started_prev_5m
+      - RETRAIN_RECENT_HOURS=6
+      - JOBS_IMAGE=kyiv-alerts-jobs:dev
+  - name: prometheus-config
+    files: [monitoring/prometheus.yml, monitoring/rules.yml]
+  - name: alertmanager-config
+    files: [monitoring/alertmanager.yml]
+  - name: grafana-datasource
+    files: [datasource.yaml=monitoring/grafana-datasource.yaml]
+  - name: grafana-dashboard-providers
+    files: [providers.yaml=monitoring/grafana-dashboards.yaml]
+  - name: grafana-dashboards
+    files: [kyiv-alerts.json=monitoring/kyiv-alerts.json]

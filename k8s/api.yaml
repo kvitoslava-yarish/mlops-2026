@@ -1,0 +1,47 @@
+# ML service: M1 + M2 loaded by name and alias (ConfigMap MODEL_ALIAS). Promoting a new version
+# is a registry change + `kubectl rollout restart`, never a rebuild.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kyiv-alerts-api
+  labels: {app: kyiv-alerts-api}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: kyiv-alerts-api}
+  template:
+    metadata:
+      labels: {app: kyiv-alerts-api}
+    spec:
+      containers:
+        - name: api
+          image: kyiv-alerts-api:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: kyiv-alerts-config}
+          env:
+            - name: WAREHOUSE_DSN
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: WAREHOUSE_DSN}}
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:   # 503 until both models are loaded: no traffic before that
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:    # the process answers; a missing model is not a reason to restart
+            httpGet: {path: /health/live, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 200m, memory: 384Mi}
+            limits: {memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kyiv-alerts-api
+spec:
+  type: NodePort   # also reached by Airflow (forecast_6h) on the minikube network
+  selector: {app: kyiv-alerts-api}
+  ports:
+    - {name: http, port: 8000, targetPort: http, nodePort: 30080}

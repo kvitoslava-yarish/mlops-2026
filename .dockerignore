@@ -1,0 +1,9 @@
+# Allowlist: images built from the repository root get only what they copy.
+*
+!pyproject.toml
+!uv.lock
+!src/
+!configs/
+!prompts/
+!feature_repo/
+src/**/__pycache__

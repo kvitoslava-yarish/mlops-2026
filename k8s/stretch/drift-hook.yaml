@@ -1,0 +1,65 @@
+# Stretch: Alertmanager -> drift-hook -> one retrain-m2 Job per DriftWatchedFeature alert.
+# The Job registers the new M2 version under alias `challenger`; `champion` is never moved.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: drift-hook
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: drift-hook
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: drift-hook
+subjects:
+  - {kind: ServiceAccount, name: drift-hook}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: drift-hook
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drift-hook
+  labels: {app: drift-hook}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: drift-hook}
+  template:
+    metadata:
+      labels: {app: drift-hook}
+    spec:
+      serviceAccountName: drift-hook
+      containers:
+        - name: hook
+          image: kyiv-alerts-jobs:dev
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "kyiv_alerts.monitoring.hook:app", "--host", "0.0.0.0", "--port", "8000"]
+          env:
+            - name: JOBS_IMAGE   # the retrain Job runs the image this hook runs
+              valueFrom: {configMapKeyRef: {name: kyiv-alerts-config, key: JOBS_IMAGE}}
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:
+            httpGet: {path: /health/live, port: http}
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: drift-hook
+spec:
+  selector: {app: drift-hook}
+  ports:
+    - {name: http, port: 8000, targetPort: http}

@@ -1,0 +1,56 @@
+# MLflow in the cluster: the same backend store (compose PostgreSQL, db mlflow) and artifact
+# store (MinIO s3://mlflow) as the Lab 2 server, so it is the same registry, reached by
+# cluster DNS at http://mlflow:5000.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  labels: {app: mlflow}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mlflow}
+  template:
+    metadata:
+      labels: {app: mlflow}
+    spec:
+      containers:
+        - name: mlflow
+          image: kyiv-alerts-mlflow:3.16.1
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - >-
+              exec mlflow server --host 0.0.0.0 --port 5000 --workers 1
+              --backend-store-uri "$MLFLOW_BACKEND_URI"
+              --artifacts-destination s3://mlflow/ --serve-artifacts
+              --allowed-hosts "mlflow,mlflow:5000,mlflow.kyiv-alerts,mlflow.kyiv-alerts:5000,mlflow.kyiv-alerts.svc.cluster.local:5000,localhost:*,127.0.0.1:*"
+          env:
+            - {name: MLFLOW_S3_ENDPOINT_URL, value: "http://minio:9000"}
+            - name: MLFLOW_BACKEND_URI
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: MLFLOW_BACKEND_URI}}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: AWS_ACCESS_KEY_ID}}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: kyiv-alerts-secrets, key: AWS_SECRET_ACCESS_KEY}}
+          ports:
+            - {name: http, containerPort: 5000}
+          readinessProbe:
+            httpGet: {path: /health, port: http, httpHeaders: [{name: Host, value: "mlflow:5000"}]}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http, httpHeaders: [{name: Host, value: "mlflow:5000"}]}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+spec:
+  selector: {app: mlflow}
+  ports:
+    - {name: http, port: 5000, targetPort: http}

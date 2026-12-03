@@ -20,6 +20,7 @@ def connect(dsn: str):
 def ensure_schema(conn) -> None:
     sql = resources.files("kyiv_alerts.etl").joinpath("sql/warehouse.sql").read_text()
     with conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(4207)")  # services start at the same time
         cur.execute(sql)
 
 
