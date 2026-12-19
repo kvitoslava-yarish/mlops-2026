@@ -28,6 +28,7 @@ test:
 
 env:
 	@test -f .env || (cp .env.example .env && echo "created .env from .env.example")
+	@grep -q '^AIRFLOW_FERNET_KEY=.' .env || (echo "AIRFLOW_FERNET_KEY=$$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" >> .env && echo "added a generated AIRFLOW_FERNET_KEY to .env")
 
 ## --- local stack ------------------------------------------------------------
 up: env           ## build and start Postgres, MinIO, MLflow, Airflow; wait until healthy

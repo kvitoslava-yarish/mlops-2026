@@ -27,7 +27,8 @@ def _connect():
 def forecast_6h():
     @task
     def state() -> dict:
-        issue = forecast.current_issue(get_current_context()["logical_date"])
+        ctx = get_current_context()  # a manual run has no logical_date in Airflow 3: use run_after
+        issue = forecast.current_issue(ctx.get("logical_date") or ctx["dag_run"].run_after)
         conn = _connect()
         try:
             age = forecast.feed_age(conn, datetime.now(UTC))
