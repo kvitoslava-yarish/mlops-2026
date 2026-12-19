@@ -1,0 +1,313 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -150 4180 1778" width="4180" height="1778" font-family="Helvetica, Arial, sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1e1e1e"/></marker><marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c92a2a"/></marker></defs>
+<rect x="0" y="-150" width="4180" height="1778" fill="#ffffff"/>
+<text x="40" y="-92" font-size="30" fill="#1e1e1e">Kyiv air-alert forecasting — sources, jobs, storage, models, services, monitoring (Labs 2–5)</text>
+<text x="40" y="-55" font-size="16" fill="#495057">green = built in Labs 2–3 · light green = built in Labs 4–5 · purple = models · grey = external · red = stopped source · blue = notes · yellow dashed = not built · arrows = data flow, labels = what / when</text>
+<text x="40" y="40" font-size="20" font-weight="bold" fill="#1971c2">DATA SOURCES</text>
+<text x="560" y="40" font-size="20" font-weight="bold" fill="#1971c2">INGESTION JOBS</text>
+<text x="1200" y="40" font-size="20" font-weight="bold" fill="#1971c2">STORAGE</text>
+<text x="1820" y="40" font-size="20" font-weight="bold" fill="#1971c2">TRAINING · REGISTRY · MODELS · LLM</text>
+<text x="2480" y="40" font-size="20" font-weight="bold" fill="#1971c2">SERVING · CLIENTS</text>
+<text x="3120" y="40" font-size="20" font-weight="bold" fill="#1971c2">MONITORING · ACTION</text>
+<text x="3720" y="40" font-size="20" font-weight="bold" fill="#1971c2">PEOPLE · DASHBOARDS</text>
+<rect x="40" y="110" width="400" height="94" rx="14" fill="#ffc9c9" stroke="#c92a2a" stroke-width="2"/>
+<text x="240.0" y="143.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Official file — GitHub (@air_alert_ua)</text>
+<text x="240.0" y="163.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">history 2022-03 … 2026-08, raion level</text>
+<text x="240.0" y="183.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">STOPPED 2026-09-07 · pinned by DVC</text>
+<rect x="40" y="244" width="400" height="74" rx="14" fill="#e9ecef" stroke="#495057" stroke-width="2"/>
+<text x="240.0" y="277.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Volunteer file — GitHub (eTryvoga)</text>
+<text x="240.0" y="297.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">oblast level · cross-checks only</text>
+<rect x="40" y="358" width="400" height="94" rx="14" fill="#e9ecef" stroke="#495057" stroke-width="2"/>
+<text x="240.0" y="391.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">alerts.in.ua month_ago.json (token)</text>
+<text x="240.0" y="411.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">last 30 days · 25 oblasts · red / yellow</text>
+<text x="240.0" y="431.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">labels for finished alerts</text>
+<rect x="40" y="602" width="400" height="94" rx="14" fill="#e9ecef" stroke="#495057" stroke-width="2"/>
+<text x="240.0" y="635.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Telegram @kpszsu (Air Force)</text>
+<text x="240.0" y="655.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">+ @smolii_ukraine (Kyiv monitoring)</text>
+<text x="240.0" y="675.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">public preview t.me/s/&lt;channel&gt;, no login</text>
+<rect x="40" y="846" width="400" height="94" rx="14" fill="#e9ecef" stroke="#495057" stroke-width="2"/>
+<text x="240.0" y="879.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">alerts.in.ua active.json (token)</text>
+<text x="240.0" y="899.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">which oblasts are under alert now</text>
+<text x="240.0" y="919.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">PULL: every 20 s</text>
+<rect x="560" y="110" width="440" height="154" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="780.0" y="143.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Airflow DAG alerts_etl  [compose]</text>
+<text x="780.0" y="163.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">SCHEDULE: 1st of month, 03:00 UTC</text>
+<text x="780.0" y="183.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">extract → validate → transform →</text>
+<text x="780.0" y="203.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">load → build_features → quality_check</text>
+<text x="780.0" y="223.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">batch = previous month (data interval)</text>
+<text x="780.0" y="243.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">code: dags/alerts_etl.py → etl/</text>
+<rect x="560" y="304" width="440" height="114" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="780.0" y="337.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Airflow DAG fetch_alerts_in_ua  [compose]</text>
+<text x="780.0" y="357.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">SCHEDULE: 1st + 15th, 00:30 UTC</text>
+<text x="780.0" y="377.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">fetch 25 oblasts → lake, immutable folders</text>
+<text x="780.0" y="397.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">code: dags/fetch_alerts_in_ua.py</text>
+<rect x="560" y="458" width="440" height="134" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="780.0" y="491.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Airflow DAG ingest_telegram  [compose] — Lab 3</text>
+<text x="780.0" y="511.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">SCHEDULE: 03:45 · 09:45 · 15:45 · 21:45 Kyiv</text>
+<text x="780.0" y="531.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">fetch → load → index (e5-small) → check</text>
+<text x="780.0" y="551.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">fresh: kpszsu ≤ 6 h · smolii_ukraine ≤ 18 h</text>
+<text x="780.0" y="571.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">code: dags/ingest_telegram.py</text>
+<rect x="560" y="632" width="440" height="154" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="780.0" y="665.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">alerts-poller  [k8s Deployment] — Lab 4</text>
+<text x="780.0" y="685.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">EVERY 20 s: diff active alerts</text>
+<text x="780.0" y="705.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">one transaction: live.alerts + live.outbox</text>
+<text x="780.0" y="725.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">Kyiv start → features → Feast push → M2</text>
+<text x="780.0" y="745.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">retry with backoff · dead letter after 8</text>
+<text x="780.0" y="765.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">code: serving/poller.py</text>
+<rect x="1200" y="110" width="460" height="114" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="1430.0" y="143.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">DVC remote = MinIO bucket dvc  [compose]</text>
+<text x="1430.0" y="163.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">data/raw · data/api · data/features (snapshot)</text>
+<text x="1430.0" y="183.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">data/corpus (40,858 Telegram posts)</text>
+<text x="1430.0" y="203.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">pointers in git: data/*.dvc</text>
+<rect x="1200" y="264" width="460" height="114" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="1430.0" y="297.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">MinIO bucket lake  [compose]</text>
+<text x="1430.0" y="317.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">raw/alerts_in_ua/ · raw/alerts/ · clean/alerts/</text>
+<text x="1430.0" y="337.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">raw/telegram/&lt;channel&gt;/&lt;date&gt;/</text>
+<text x="1430.0" y="357.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">monitoring/reports/ (Evidently HTML)</text>
+<rect x="1200" y="418" width="460" height="134" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="1430.0" y="451.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Feast 0.68 feature store — Lab 4</text>
+<text x="1430.0" y="471.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">entity city = kyiv · views kyiv_state (M1),</text>
+<text x="1430.0" y="491.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">alert_start_state (M2) · online store in Postgres</text>
+<text x="1430.0" y="511.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">serving paths push + read; training reads DVC</text>
+<text x="1430.0" y="531.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">code: feature_repo/</text>
+<rect x="1200" y="592" width="460" height="214" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="1430.0" y="625.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">PostgreSQL 16 + pgvector — warehouse  [compose]</text>
+<text x="1430.0" y="645.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">dwh.alerts · dwh.batch_audit</text>
+<text x="1430.0" y="665.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">features.m1_hourly · features.m2_alert (v3)</text>
+<text x="1430.0" y="685.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">telegram.posts · rag.chunks_e5_small (vectors)</text>
+<text x="1430.0" y="705.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">live.alerts · live.outbox · live.feed_status</text>
+<text x="1430.0" y="725.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">serving.m2_predictions · serving.m1_forecasts</text>
+<text x="1430.0" y="745.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">monitoring.requests (every API request)</text>
+<text x="1430.0" y="765.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">schema feast · databases airflow, mlflow</text>
+<text x="1430.0" y="785.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">schema: etl/sql/warehouse.sql</text>
+<rect x="1820" y="110" width="460" height="154" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="2050.0" y="143.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">make train (host) — MONTHLY</text>
+<text x="2050.0" y="163.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">after the month&#x27;s alerts_etl passes</text>
+<text x="2050.0" y="183.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">snapshot (DVC) → train → register</text>
+<text x="2050.0" y="203.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">M1: expanding window · M2: time split</text>
+<text x="2050.0" y="223.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">lineage: data_version + git_commit</text>
+<text x="2050.0" y="243.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">code: training/train.py · tracking.py</text>
+<rect x="1820" y="304" width="460" height="134" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="2050.0" y="337.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">MLflow 3.16 tracking + model registry</text>
+<text x="2050.0" y="357.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">Postgres backend · MinIO artifacts</text>
+<text x="2050.0" y="377.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">compose :5001 (training, eval)</text>
+<text x="2050.0" y="397.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">k8s mlflow:5000 (serving) — same registry</text>
+<text x="2050.0" y="417.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">experiments: kyiv-llm-rag · kyiv-agent</text>
+<rect x="1820" y="478" width="460" height="165" rx="14" fill="#e5dbff" stroke="#6741d9" stroke-width="2"/>
+<text x="2050.0" y="509.9" text-anchor="middle" font-size="15" font-weight="bold" fill="#1e1e1e" xml:space="preserve">MODELS (registry aliases)</text>
+<text x="2050.0" y="528.6" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M1 kyiv-m1-start-risk v6 @champion</text>
+<text x="2050.0" y="547.4" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">— P(start) per hour, next 6 h</text>
+<text x="2050.0" y="566.1" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M2 kyiv-m2-duration v7 @champion — P50 / P90</text>
+<text x="2050.0" y="584.9" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M2 v8 @challenger (trained by a drift alert)</text>
+<text x="2050.0" y="603.6" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M3 threat type — not built</text>
+<text x="2050.0" y="622.4" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">fallback: hour-of-day baseline, degraded=true</text>
+<rect x="1820" y="683" width="460" height="154" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
+<text x="2050.0" y="716.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">LLM job (RAG) — Lab 3</text>
+<text x="2050.0" y="736.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">question + t → posts in [t − 3 h, t)</text>
+<text x="2050.0" y="756.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">e5-small, top 8 (pgvector) → Gemini, JSON</text>
+<text x="2050.0" y="776.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">prompts/*.md hashed · 40 labelled windows</text>
+<text x="2050.0" y="796.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">threat type 35 / 40 · $0.0011 per request</text>
+<text x="2050.0" y="816.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">code: llm/rag.py</text>
+<rect x="1820" y="877" width="460" height="94" rx="14" fill="#e9ecef" stroke="#495057" stroke-width="2"/>
+<text x="2050.0" y="910.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Gemini API · gemini-3.8-flash</text>
+<text x="2050.0" y="930.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">JSON answers (RAG) · function calling (agent)</text>
+<text x="2050.0" y="950.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">$0.75 / $3.75 per 1M tokens in / out</text>
+<rect x="1820" y="1011" width="460" height="146" rx="14" fill="#d0ebff" stroke="#1971c2" stroke-width="2"/>
+<text x="1840" y="1042.8" text-anchor="start" font-size="15" font-weight="bold" fill="#1e1e1e" xml:space="preserve">WHEN TO RETRAIN</text>
+<text x="1840" y="1061.5" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">• monthly — after alerts_etl passes (new version)</text>
+<text x="1840" y="1080.2" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">• on drift alarm — Job retrain-m2 → @challenger,</text>
+<text x="1840" y="1099.0" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">  scored vs champion on held-out recent alerts</text>
+<text x="1840" y="1117.8" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">• promotion — by a person only:</text>
+<text x="1840" y="1136.5" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">  make promote + rollout restart, no rebuild</text>
+<rect x="2480" y="110" width="480" height="154" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="2720.0" y="143.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">kyiv-alerts-api  [k8s] — ML service, Lab 4</text>
+<text x="2720.0" y="163.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">loads M1 + M2 by alias @champion</text>
+<text x="2720.0" y="183.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">POST /v1/predict/duration · /start-risk</text>
+<text x="2720.0" y="203.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">/health/live · /health/ready (503 without model)</text>
+<text x="2720.0" y="223.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">logs every request → monitoring.requests</text>
+<text x="2720.0" y="243.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">NodePort 30080 · code: serving/api.py</text>
+<rect x="2480" y="304" width="480" height="94" rx="14" fill="#e9ecef" stroke="#495057" stroke-width="2"/>
+<text x="2720.0" y="337.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Users / API clients</text>
+<text x="2720.0" y="357.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">a person planning around the P90</text>
+<text x="2720.0" y="377.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">planning app (later)</text>
+<rect x="2480" y="438" width="480" height="134" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="2720.0" y="471.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">kyiv-alerts-llm  [k8s] — LLM service, Lab 4</text>
+<text x="2720.0" y="491.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">POST /v1/ask · /v1/retrieve</text>
+<text x="2720.0" y="511.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">ready only with key, encoder, index rows</text>
+<text x="2720.0" y="531.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">config: rag.yaml + prompts (ConfigMaps)</text>
+<text x="2720.0" y="551.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">code: serving/llm_api.py</text>
+<rect x="2480" y="612" width="480" height="154" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="2720.0" y="645.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Agent — Lab 5  (laptop: make agent-ask)</text>
+<text x="2720.0" y="665.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">tools: retrieve · get_alert_features ·</text>
+<text x="2720.0" y="685.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">predict_duration — allowlist checked in code</text>
+<text x="2720.0" y="705.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">budget: 6 model turns · 6 tool calls</text>
+<text x="2720.0" y="725.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">traces: MLflow kyiv-agent + JSONL</text>
+<text x="2720.0" y="745.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">refuses: promote, send messages, change config</text>
+<rect x="2480" y="806" width="480" height="134" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="2720.0" y="839.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Airflow DAG forecast_6h  [compose] — Lab 4</text>
+<text x="2720.0" y="859.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">SCHEDULE: 04:00 · 10:00 · 16:00 · 22:00 Kyiv</text>
+<text x="2720.0" y="879.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">live state → Feast kyiv_state → API /start-risk</text>
+<text x="2720.0" y="899.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">→ serving.m1_forecasts (6 hourly P(start))</text>
+<text x="2720.0" y="919.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">API down or feed stale → baseline, degraded</text>
+<rect x="3120" y="110" width="460" height="134" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="3350.0" y="143.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">drift-monitor  [k8s CronJob, every 5 min]</text>
+<text x="3350.0" y="163.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">Evidently: last 5 min of requests</text>
+<text x="3350.0" y="183.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">vs the M2 training split · KS + chi²</text>
+<text x="3350.0" y="203.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">quality: P90 kept, pinball (ended alerts)</text>
+<text x="3350.0" y="223.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">→ Pushgateway · HTML report → lake</text>
+<rect x="3120" y="284" width="460" height="134" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="3350.0" y="317.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Prometheus + Pushgateway  [k8s]</text>
+<text x="3350.0" y="337.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">scrapes /metrics: api, llm, poller</text>
+<text x="3350.0" y="357.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">DriftWatchedFeature: KS p &lt; 0.01, ≥ 50 rows</text>
+<text x="3350.0" y="377.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">window stale · API 5xx, p95 &gt; 500 ms</text>
+<text x="3350.0" y="397.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">poller feed age · outbox dead letters</text>
+<rect x="3120" y="458" width="460" height="94" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="3350.0" y="491.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Alertmanager  [k8s]</text>
+<text x="3350.0" y="511.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">→ Slack: «Тривога» / «Відбій»</text>
+<text x="3350.0" y="531.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">→ webhook drift-hook (drift alert only)</text>
+<rect x="3120" y="592" width="460" height="134" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="3350.0" y="625.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">drift-hook  [k8s] — stretch</text>
+<text x="3350.0" y="645.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">alert → Job retrain-m2-&lt;fingerprint&gt;</text>
+<text x="3350.0" y="665.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">Role: create / get jobs only · 409 = duplicate</text>
+<text x="3350.0" y="685.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">Job: train + held-out comparison</text>
+<text x="3350.0" y="705.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">→ @challenger, never moves @champion</text>
+<rect x="3720" y="294" width="400" height="94" rx="14" fill="#d3f9d8" stroke="#2b8a3e" stroke-width="2"/>
+<text x="3920.0" y="327.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">Grafana  [k8s]</text>
+<text x="3920.0" y="347.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">dashboard «kyiv-alerts: serving and drift»</text>
+<text x="3920.0" y="367.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">provisioned JSON · anonymous read-only</text>
+<rect x="3720" y="458" width="400" height="94" rx="14" fill="#e9ecef" stroke="#495057" stroke-width="2"/>
+<text x="3920.0" y="491.0" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e1e1e" xml:space="preserve">On-call (author) · Slack channel</text>
+<text x="3920.0" y="511.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">10-minute checklist (design 5.5)</text>
+<text x="3920.0" y="531.0" text-anchor="middle" font-size="16" fill="#1e1e1e" xml:space="preserve">the only one who promotes a model</text>
+<rect x="40" y="1347" width="1060" height="221" rx="14" fill="#d0ebff" stroke="#1971c2" stroke-width="2"/>
+<text x="60" y="1378.8" text-anchor="start" font-size="15" font-weight="bold" fill="#1e1e1e" xml:space="preserve">CADENCE (Kyiv time unless noted)</text>
+<text x="60" y="1397.5" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">every 20 s .............. poller: active alerts → live.alerts + outbox</text>
+<text x="60" y="1416.2" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">each Kyiv alert start ... M2 P50 / P90 via the API, stored</text>
+<text x="60" y="1435.0" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">every 5 min ............. drift-monitor (Evidently) → Prometheus rules</text>
+<text x="60" y="1453.8" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">03:45 · 09:45 · 15:45 · 21:45 .. ingest_telegram → posts + index</text>
+<text x="60" y="1472.5" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">04 · 10 · 16 · 22 ....... forecast_6h → M1, 6 hourly probabilities</text>
+<text x="60" y="1491.2" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">1st + 15th 00:30 UTC .... fetch_alerts_in_ua (month_ago archive)</text>
+<text x="60" y="1510.0" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">1st 03:00 UTC ........... alerts_etl → snapshot → train (monthly)</text>
+<text x="60" y="1528.8" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">on drift alarm .......... Slack + retrain Job → @challenger</text>
+<text x="60" y="1547.5" text-anchor="start" font-family="Menlo, monospace" font-size="14" fill="#1e1e1e" xml:space="preserve">on request .............. /v1/ask (RAG) · agent (Lab 5)</text>
+<rect x="1200" y="1347" width="1020" height="202" rx="14" fill="#d0ebff" stroke="#1971c2" stroke-width="2"/>
+<text x="1220" y="1378.6" text-anchor="start" font-size="15" font-weight="bold" fill="#1e1e1e" xml:space="preserve">STATUS (2026-12) · branch lab4</text>
+<text x="1220" y="1397.4" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">Lab 2: DVC data, alerts_etl + quality gate, MLflow registry</text>
+<text x="1220" y="1416.1" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">Lab 3: Telegram RAG, 40 hand-labelled windows</text>
+<text x="1220" y="1434.9" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">Lab 4: Minikube serving, Feast, poller + outbox,</text>
+<text x="1220" y="1453.6" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">           drift → Slack → retrain challenger</text>
+<text x="1220" y="1472.4" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">Lab 5: bounded agent; 13 tasks: 13/13, 12/13, 12/13</text>
+<text x="1220" y="1491.1" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">champions M1 v6 + M2 v7 · M2 v8 challenger</text>
+<text x="1220" y="1509.9" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">not built: M3 threat type, Telegram features,</text>
+<text x="1220" y="1528.6" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">           auth on /v1/*, NetworkPolicies</text>
+<rect x="2480" y="1347" width="1060" height="184" rx="14" fill="#d0ebff" stroke="#1971c2" stroke-width="2"/>
+<text x="2500" y="1379.0" text-anchor="start" font-size="15" font-weight="bold" fill="#1e1e1e" xml:space="preserve">WHERE IT RUNS</text>
+<text x="2500" y="1397.8" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">[compose] Docker Compose data platform on the laptop:</text>
+<text x="2500" y="1416.5" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">PostgreSQL, MinIO, MLflow :5001, Airflow</text>
+<text x="2500" y="1435.2" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">(the RDS / S3 / MWAA equivalents)</text>
+<text x="2500" y="1454.0" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">[k8s] Minikube, namespace kyiv-alerts:</text>
+<text x="2500" y="1472.8" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">api, llm, mlflow, poller, monitoring, drift-hook</text>
+<text x="2500" y="1491.5" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">pods reach compose via host.minikube.internal</text>
+<text x="2500" y="1510.2" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">[host] make train, make agent-ask, make replay</text>
+<polyline points="240.0,110.0 240.0,70.0 1430.0,70.0 1430.0,110.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1200.0,144.2 1100.0,144.2 1100.0,133.1 1000.0,133.1" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1000.0,187.0 1185.0,187.0 1185.0,298.2 1200.0,298.2" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="440.0,405.0 500.0,405.0 500.0,349.6 560.0,349.6" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1000.0,361.0 1020.0,361.0 1020.0,343.8 1200.0,343.8" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1000.0,240.9 1170.0,240.9 1170.0,609.1 1200.0,609.1" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="440.0,649.0 500.0,649.0 500.0,511.6 560.0,511.6" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1000.0,491.5 1035.0,491.5 1035.0,366.6 1200.0,366.6" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1000.0,558.5 1155.0,558.5 1155.0,645.5 1200.0,645.5" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="440.0,893.0 500.0,893.0 500.0,678.2 560.0,678.2" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1000.0,662.8 1050.0,662.8 1050.0,518.5 1200.0,518.5" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1000.0,709.0 1140.0,709.0 1140.0,699.0 1200.0,699.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1660.0,624.1 1700.0,624.1 1700.0,187.0 1820.0,187.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2050.0,264.0 2050.0,304.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2050.0,438.0 2050.0,478.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1660.0,720.4 1780.0,720.4 1780.0,744.6 1820.0,744.6" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2050.0,837.0 2050.0,877.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2280.0,527.5 2300.0,527.5 2300.0,140.8 2480.0,140.8" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2280.0,775.4 2320.0,775.4 2320.0,491.6 2480.0,491.6" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2720.0,264.0 2720.0,304.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2720.0,612.0 2720.0,572.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2480.0,545.2 2440.0,545.2 2440.0,905.2 2280.0,905.2" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2480.0,689.0 2420.0,689.0 2420.0,942.8 2280.0,942.8" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2960.0,658.2 3090.0,658.2 3090.0,240.9 2960.0,240.9" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2480.0,873.0 2460.0,873.0 2460.0,240.9 2480.0,240.9" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="780.0,786.0 780.0,1242.0 2360.0,1242.0 2360.0,194.7 2480.0,194.7" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="1522.0,806.0 1522.0,1277.0 2720.0,1277.0 2720.0,940.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2960.0,156.2 3000.0,156.2 3000.0,163.6 3120.0,163.6" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="2960.0,210.1 3020.0,210.1 3020.0,324.2 3120.0,324.2" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="3350.0,244.0 3350.0,284.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="3350.0,418.0 3350.0,458.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="3350.0,552.0 3350.0,592.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="3580.0,337.6 3650.0,337.6 3650.0,331.6 3720.0,331.6" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="3580.0,505.0 3720.0,505.0" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#ah)"/>
+<polyline points="3350.0,726.0 3350.0,1207.0 2050.0,1207.0 2050.0,1157.0" fill="none" stroke="#c92a2a" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#ahr)"/>
+<rect x="772.8" y="60.0" width="124.4" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="835.0" y="74.5" text-anchor="middle" font-size="13" fill="#1e1e1e">dvc add (pinned)</text>
+<rect x="1073.5" y="134.2" width="153.0" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1150.0" y="148.7" text-anchor="middle" font-size="13" fill="#1e1e1e">CSV, read-only mount</text>
+<rect x="1048.2" y="177.0" width="88.7" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1092.5" y="191.5" text-anchor="middle" font-size="13" fill="#1e1e1e">raw / clean</text>
+<rect x="429.2" y="395.0" width="81.5" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="470.0" y="409.5" text-anchor="middle" font-size="13" fill="#1e1e1e">1st + 15th</text>
+<rect x="1058.5" y="333.8" width="103.0" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1110.0" y="348.3" text-anchor="middle" font-size="13" fill="#1e1e1e">fetch folders</text>
+<rect x="1004.9" y="230.9" width="160.2" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1085.0" y="245.4" text-anchor="middle" font-size="13" fill="#1e1e1e">delete + insert month</text>
+<rect x="452.1" y="570.3" width="95.8" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="500.0" y="584.8" text-anchor="middle" font-size="13" fill="#1e1e1e">t.me/s pages</text>
+<rect x="1080.3" y="356.6" width="74.4" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1117.5" y="371.1" text-anchor="middle" font-size="13" fill="#1e1e1e">raw JSONL</text>
+<rect x="1018.9" y="548.5" width="117.3" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1077.5" y="563.0" text-anchor="middle" font-size="13" fill="#1e1e1e">posts + vectors</text>
+<rect x="459.2" y="775.6" width="81.5" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="500.0" y="790.1" text-anchor="middle" font-size="13" fill="#1e1e1e">every 20 s</text>
+<rect x="1073.5" y="508.5" width="103.0" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1125.0" y="523.0" text-anchor="middle" font-size="13" fill="#1e1e1e">push features</text>
+<rect x="993.5" y="699.0" width="153.0" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1070.0" y="713.5" text-anchor="middle" font-size="13" fill="#1e1e1e">live.alerts + outbox</text>
+<rect x="1697.8" y="177.0" width="124.4" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1760.0" y="191.5" text-anchor="middle" font-size="13" fill="#1e1e1e">monthly snapshot</text>
+<rect x="1952.0" y="274.0" width="195.9" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2050.0" y="288.5" text-anchor="middle" font-size="13" fill="#1e1e1e">params · metrics · lineage</text>
+<rect x="1980.7" y="448.0" width="138.7" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2050.0" y="462.5" text-anchor="middle" font-size="13" fill="#1e1e1e">register · aliases</text>
+<rect x="1639.9" y="710.4" width="160.2" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1720.0" y="724.9" text-anchor="middle" font-size="13" fill="#1e1e1e">posts in [t − 3 h, t)</text>
+<rect x="1966.3" y="847.0" width="167.3" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2050.0" y="861.5" text-anchor="middle" font-size="13" fill="#1e1e1e">top 8 posts + question</text>
+<rect x="2334.9" y="130.8" width="110.1" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2390.0" y="145.3" text-anchor="middle" font-size="13" fill="#1e1e1e">load @champion</text>
+<rect x="2334.2" y="481.6" width="131.6" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2400.0" y="496.1" text-anchor="middle" font-size="13" fill="#1e1e1e">served as /v1/ask</text>
+<rect x="2622.1" y="274.0" width="195.9" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2720.0" y="288.5" text-anchor="middle" font-size="13" fill="#1e1e1e">P50 / P90, P(start) (JSON)</text>
+<rect x="2686.4" y="582.0" width="67.2" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2720.0" y="596.5" text-anchor="middle" font-size="13" fill="#1e1e1e">retrieve</text>
+<rect x="2287.8" y="932.8" width="124.4" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2350.0" y="947.3" text-anchor="middle" font-size="13" fill="#1e1e1e">function calling</text>
+<rect x="2962.8" y="648.2" width="124.4" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="3025.0" y="662.7" text-anchor="middle" font-size="13" fill="#1e1e1e">predict_duration</text>
+<rect x="1389.8" y="1232.0" width="360.4" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1570.0" y="1246.5" text-anchor="middle" font-size="13" fill="#1e1e1e">Kyiv alert start → POST /v1/predict/duration (M2)</text>
+<rect x="1840.7" y="1267.0" width="560.6" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2121.0" y="1281.5" text-anchor="middle" font-size="13" fill="#1e1e1e">live state at issue time (dwh + live.alerts) → Feast kyiv_state → forecast_6h</text>
+<rect x="3012.1" y="153.6" width="95.8" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="3060.0" y="168.1" text-anchor="middle" font-size="13" fill="#1e1e1e">request rows</text>
+<rect x="3036.4" y="314.2" width="67.2" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="3070.0" y="328.7" text-anchor="middle" font-size="13" fill="#1e1e1e">/metrics</text>
+<rect x="3302.1" y="254.0" width="95.8" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="3350.0" y="268.5" text-anchor="middle" font-size="13" fill="#1e1e1e">push metrics</text>
+<rect x="3309.2" y="428.0" width="81.5" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="3350.0" y="442.5" text-anchor="middle" font-size="13" fill="#1e1e1e">rule fires</text>
+<rect x="3320.0" y="562.0" width="60.1" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="3350.0" y="576.5" text-anchor="middle" font-size="13" fill="#1e1e1e">webhook</text>
+<rect x="3585.0" y="327.6" width="60.1" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="3615.0" y="342.1" text-anchor="middle" font-size="13" fill="#1e1e1e">queries</text>
+<rect x="3627.1" y="495.0" width="45.8" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="3650.0" y="509.5" text-anchor="middle" font-size="13" fill="#1e1e1e">Slack</text>
+<rect x="2544.8" y="1197.0" width="310.3" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="2700.0" y="1211.5" text-anchor="middle" font-size="13" fill="#c92a2a">drift alert → Job retrain-m2 → @challenger</text>
+</svg>

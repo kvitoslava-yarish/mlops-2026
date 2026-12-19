@@ -2,7 +2,7 @@
 
 Course project for KSE "Introduction to MLOps and ML System Design" (2026). The full design is in [docs/design.md](docs/design.md).
 
-**Status:** Lab 4. The models and the RAG job serve on Minikube as two services (ML and LLM), with MLflow in the cluster. Around them: an alerts.in.ua poller with a transactional outbox (the live M2 consumer), a `forecast_6h` DAG, Feast for the online features, an Evidently drift CronJob, and Prometheus / Grafana / Alertmanager → Slack. A replayed shift fires the drift alert, and the alert retrains a challenger; `make k8s-up` brings everything up in one command ([§8](#8-lab-4-serving-on-minikube-monitoring-and-drift)). Lab 3: retrieval + Gemini over two Telegram channels with a hand-reviewed evaluation set ([§7](#7-lab-3-llm-over-air-force-and-kyiv-monitor-posts)). Lab 2: DVC-versioned data, monthly Airflow ETL with a quality gate, M1 / M2 vs baselines, MLflow registry with lineage, one-command reproduction. Built and tested on Apple Silicon.
+**Status:** Lab 5. A bounded agent answers questions with three tools over the two services, with a step budget, an allowlist checked in code, traces, and a 13-task evaluation ([§9](#9-lab-5-a-bounded-agent-over-the-serving-stack)). Lab 4: the models and the RAG job serve on Minikube as two services (ML and LLM), with MLflow in the cluster. Around them: an alerts.in.ua poller with a transactional outbox (the live M2 consumer), a `forecast_6h` DAG, Feast for the online features, an Evidently drift CronJob, and Prometheus / Grafana / Alertmanager → Slack. A replayed shift fires the drift alert, and the alert retrains a challenger; `make k8s-up` brings everything up in one command ([§8](#8-lab-4-serving-on-minikube-monitoring-and-drift)). Lab 3: retrieval + Gemini over two Telegram channels with a hand-reviewed evaluation set ([§7](#7-lab-3-llm-over-air-force-and-kyiv-monitor-posts)). Lab 2: DVC-versioned data, monthly Airflow ETL with a quality gate, M1 / M2 vs baselines, MLflow registry with lineage, one-command reproduction. Built and tested on Apple Silicon.
 
 **Not built yet:** M3 (threat type) and Telegram features for M1 / M2; authentication on `/v1/*` and NetworkPolicies (design §6.4).
 
@@ -55,6 +55,12 @@ q\,(y - \hat{y}) & y \ge \hat{y} \quad \text{(alert lasted longer than predicted
 ```
 
 For P50 this is half the absolute error in minutes. For P90 = 240 min: an alert that ends after 90 min costs $0.1 \cdot 150 = 15$; one that lasts 300 min costs $0.9 \cdot 60 = 54$. Running past P90 costs 9× more per minute, so the score is best when about 1 alert in 10 outlasts P90.
+
+## The whole system
+
+![Kyiv air-alert forecasting: sources, jobs, storage, models, services, monitoring](docs/diagrams/kyiv_alerts_system.svg)
+
+Every box names its code and where it runs (`[compose]` data platform, `[k8s]` Minikube, host). Editable source: [docs/diagrams/kyiv_alerts_system.excalidraw](docs/diagrams/kyiv_alerts_system.excalidraw) (open at excalidraw.com).
 
 ## Lab 2 at a glance
 

@@ -1,6 +1,6 @@
 # Kyiv air-alert forecasting — design document
 
-KSE MLOps 2026 · Lab 3 (revised 5.1–5.5, 6.1, 6.3–6.5, 6.7–6.9, 7.1, 7.2, 7.4) · Template: [ml-design-docs](https://github.com/eugeneyan/ml-design-docs). Section numbers are fixed; later labs revise them. **A** = assumption.
+KSE MLOps 2026 · Lab 5 (Lab 4 revised 5.2, 5.5, 6.1–6.4, 6.6–6.9, 7.1, 7.3, 7.4; Lab 5 revised 5.5, 6.1, 6.9) · Template: [ml-design-docs](https://github.com/eugeneyan/ml-design-docs). Section numbers are fixed; later labs revise them. **A** = assumption.
 
 ## 1 Overview
 
@@ -336,6 +336,8 @@ A human stays the only actor for every action in this section (alerts, promotion
 ## 6 Implementation
 
 ### 6.1 High-level design
+
+The whole system on one page (every component, where it runs, cadence and status): [diagrams/kyiv_alerts_system.svg](diagrams/kyiv_alerts_system.svg), editable source [kyiv_alerts_system.excalidraw](diagrams/kyiv_alerts_system.excalidraw). The diagrams below zoom into one part each.
 
 #### System context
 
