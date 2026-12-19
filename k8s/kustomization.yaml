@@ -1,6 +1,6 @@
 # Plain manifests + kustomize. Deployed through scripts/k8s_deploy.sh, which creates the Secret
-# from .env and writes the overlay k8s/.deploy: image tags = git commit, ConfigMaps rag-config
-# and rag-prompts from configs/rag.yaml and prompts/ (kustomize cannot read outside k8s/).
+# from .env and writes the overlay .k8s-deploy/ (kustomize rejects an overlay inside its base):
+# image tags = git commit, ConfigMaps rag-config and rag-prompts from configs/rag.yaml and prompts/.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: kyiv-alerts
