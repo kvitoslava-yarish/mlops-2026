@@ -306,7 +306,7 @@ Labels: `label_start` (M1, a Kyiv alert started in the hour) and `duration_min` 
 
 ### 5.5 Human in the loop
 
-**Who gets the alert.** Every Prometheus alert goes through Alertmanager to one Slack channel (incoming webhook `SLACK_WEBHOOK_URL`, a Kubernetes Secret built from `.env`). On-call is the author, who also owns both models. Firing messages are titled "Тривога", resolved ones "Відбій". `page` alerts (drift on the watched feature, M2 quality, API down or erroring, poller feed stale, dead letters) are sent at once; `warn` alerts (latency) are sent too, but nobody is woken for them. Repeats come every 4 h while an alert keeps firing.
+**Who gets the alert.** Every Prometheus alert goes through Alertmanager to one Slack channel (incoming webhook `SLACK_WEBHOOK_URL`, a Kubernetes Secret built from `.env`). On-call is the author, who also owns both models. Firing messages are titled "Тривога", resolved ones "Відбій". `page` alerts (drift on the watched feature, API down or erroring, poller feed stale) are sent at once; `warn` alerts (M2 quality, latency, drift job stale, outbox dead letters) are sent too, but nobody is woken for them. Repeats come every 4 h while an alert keeps firing.
 
 **The first 10 minutes after `DriftWatchedFeature`:**
 
@@ -683,13 +683,13 @@ The table above is the target. The Lab 4 cluster runs this subset; every rule is
 | Alert | Expression (short) | For | Severity | Source |
 |---|---|---|---|---|
 | `DriftWatchedFeature` | KS p-value of `oblasts_started_prev_5m` < 0.01 **and** window rows ≥ 50 | — | page (+ retrain hook) | drift CronJob → Pushgateway |
-| `M2QualityDropped` | P90 kept < 0.8 with ≥ 30 labelled predictions | — | page | drift CronJob (labels joined from `dwh.alerts`) |
-| `DriftMonitorStale` | last drift run > 15 min ago, or never | 10 m | page | Pushgateway timestamp: a green CronJob is not a fresh window |
+| `M2QualityDropped` | P90 kept < 0.8 with ≥ 30 labelled predictions | — | warn | drift CronJob (labels joined from `dwh.alerts`) |
+| `DriftMonitorStale` | last drift run > 15 min ago, or never | 10 m | warn | Pushgateway timestamp: a green CronJob is not a fresh window |
 | `ApiDown` | target down or `kyiv_api_ready == 0` | 3 m | page | API `/metrics` |
 | `ApiLatencyHigh` | p95 of `/v1/*` > 500 ms (M2 alone takes ~0.2 s, 6.3) | 10 m | warn | API histogram |
 | `ApiErrors` | 5xx > 1% of requests | 5 m | page | API counters |
 | `PollerFeedStale` | no good poll for > 2 min | 2 m | page | poller `/metrics` |
-| `OutboxDeadLetters` | any outbox event given up after 8 attempts | — | page | poller |
+| `OutboxDeadLetters` | any outbox event given up after 8 attempts | — | warn | poller |
 
 - **Schedule and window:** the CronJob runs every 5 min and compares the last 5 min of `monitoring.requests` with the M2 training split (1,413 alerts, 2023-01 … 2026-02), using Evidently `DataDriftPreset` (KS for numeric features, chi² for `weekday` / `is_night`). Besides the p-values it pushes the drifted-column share, prediction drift (the P50 / P90 distribution against the champion's predictions on the reference), window rows, newest-request age, P90 kept / pinball on labelled predictions, and the live-vs-rebuilt feature skew (the poller's Feast row against `features.m2_alert`).
 - **Why only one feature alarms.** The 2026 hold-out already differs from the training years on 6 of 10 features: alerts became more frequent (`kyiv_alerts_prev_7d` median 9.6 → 13.1), so the drift share and most per-feature tests would fire on clean traffic. `oblasts_started_prev_5m` does not drift on the clean hold-out (p = 0.14). It is also the feature a source change moves first: Lab 2's volunteer file counted 1.3–1.8× more episodes. The share and the other p-values are on the dashboard, not paged.
