@@ -115,21 +115,12 @@ def build_index(cfg: dict, model_key: str) -> dict:
     try:
         register_vector(conn)
         with conn, conn.cursor() as cur:
-            cur.execute("CREATE SCHEMA IF NOT EXISTS rag")
             cur.execute(f"DROP TABLE IF EXISTS {table(model_key)}")
-            cur.execute(
-                f"CREATE TABLE {table(model_key)} (chunk_id text PRIMARY KEY,"
-                " post_id text NOT NULL, channel text NOT NULL, posted_at timestamptz NOT NULL,"
-                f" text text NOT NULL, embedding vector({model_cfg['dim']}) NOT NULL)"
-            )
-            rows = [
-                (c.chunk_id, c.post_id, c.channel, c.posted_at.to_pydatetime(), c.text, v)
-                for c, v in zip(chunks.itertuples(index=False), vectors, strict=True)
-            ]
-            execute_values(cur, f"INSERT INTO {table(model_key)} VALUES %s", rows, page_size=2000)
-            cur.execute(f"CREATE INDEX ON {table(model_key)} (posted_at)")
+            create_table(cur, model_key, model_cfg["dim"])
+            insert_chunks(cur, model_key, chunks, vectors)
             cur.execute(f"SELECT count(*), count(DISTINCT post_id) FROM {table(model_key)}")
             n_chunks, n_posts = cur.fetchone()
+        n_ingested = update_index(conn, cfg, model_key)
     finally:
         conn.close()
     by_channel = posts["channel"].value_counts().to_dict()
@@ -138,6 +129,7 @@ def build_index(cfg: dict, model_key: str) -> dict:
         "posts": n_posts,
         "chunks": n_chunks,
         "by_channel": by_channel,
+        "ingested_posts": n_ingested,
     }
 
 
@@ -155,4 +147,5 @@ if __name__ == "__main__":
     key = a.model or cfg["retrieval"]["embedding_model"]
     r = build_index(cfg, key)
     print(f"{r['table']}: {r['posts']} posts -> {r['chunks']} chunks "
-          f"({', '.join(f'{k} {v}' for k, v in sorted(r['by_channel'].items()))})")  # fmt: skip
+          f"({', '.join(f'{k} {v}' for k, v in sorted(r['by_channel'].items()))})"
+          f" + {r['ingested_posts']} ingested posts")  # fmt: skip
