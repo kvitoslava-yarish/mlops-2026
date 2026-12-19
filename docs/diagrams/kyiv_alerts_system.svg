@@ -98,7 +98,7 @@
 <text x="2050.0" y="528.6" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M1 kyiv-m1-start-risk v6 @champion</text>
 <text x="2050.0" y="547.4" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">— P(start) per hour, next 6 h</text>
 <text x="2050.0" y="566.1" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M2 kyiv-m2-duration v7 @champion — P50 / P90</text>
-<text x="2050.0" y="584.9" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M2 v8 @challenger (trained by a drift alert)</text>
+<text x="2050.0" y="584.9" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M2 v9 @challenger (trained by a drift alert)</text>
 <text x="2050.0" y="603.6" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">M3 threat type — not built</text>
 <text x="2050.0" y="622.4" text-anchor="middle" font-size="15" fill="#1e1e1e" xml:space="preserve">fallback: hour-of-day baseline, degraded=true</text>
 <rect x="1820" y="683" width="460" height="154" rx="14" fill="#b2f2bb" stroke="#2b8a3e" stroke-width="2"/>
@@ -197,7 +197,7 @@
 <text x="1220" y="1434.9" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">Lab 4: Minikube serving, Feast, poller + outbox,</text>
 <text x="1220" y="1453.6" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">           drift → Slack → retrain challenger</text>
 <text x="1220" y="1472.4" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">Lab 5: bounded agent; 13 tasks: 13/13, 12/13, 12/13</text>
-<text x="1220" y="1491.1" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">champions M1 v6 + M2 v7 · M2 v8 challenger</text>
+<text x="1220" y="1491.1" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">champions M1 v6 + M2 v7 · M2 v9 challenger</text>
 <text x="1220" y="1509.9" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">not built: M3 threat type, Telegram features,</text>
 <text x="1220" y="1528.6" text-anchor="start" font-size="15" fill="#1e1e1e" xml:space="preserve">           auth on /v1/*, NetworkPolicies</text>
 <rect x="2480" y="1347" width="1060" height="184" rx="14" fill="#d0ebff" stroke="#1971c2" stroke-width="2"/>

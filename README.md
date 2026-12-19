@@ -453,7 +453,7 @@ The registered models and the Lab 3 RAG job now run as two services on Minikube.
 | `drift-monitor` | CronJob `*/5` | Evidently `DataDriftPreset` on the last 5 min of requests vs the M2 training split → Pushgateway; HTML report to MinIO |
 | `prometheus`, `pushgateway`, `alertmanager`, `grafana` | Deployments | rules → Slack; dashboard provisioned from [k8s/monitoring/kyiv-alerts.json](k8s/monitoring/kyiv-alerts.json) |
 | `drift-hook` (stretch) | Deployment + Role | Alertmanager webhook → creates Job `retrain-m2-<fingerprint>` → new version with alias `challenger` |
-| `forecast_6h` | Airflow DAG (compose) | 04/10/16/22 Kyiv: live state → Feast → `/v1/predict/start-risk` → `serving.m1_forecasts`; hour-of-day baseline with `degraded` if the API is down or the feed is stale |
+| `forecast_6h` | Airflow DAG (compose) | 04/10/16/22 Kyiv: live state → Feast → `/v1/predict/start-risk` → `serving.m1_forecasts`; hour-of-day baseline with `degraded` if the API is down or the feed is stale. First run 2026-12-19, issue 14:00Z: 6 rows from M1 v6, `degraded = false`, 9.6 s |
 
 ### Images
 
@@ -467,9 +467,9 @@ make k8s-forward       # localhost: API 8000, LLM 8001, Grafana 3000, Prometheus
 
 | Image | Contents | Size |
 |---|---|---|
-| `kyiv-alerts-api` | fastapi, uvicorn, mlflow-skinny, scikit-learn 1.9.1, skops, psycopg2, prometheus-client | IMG_API |
-| `kyiv-alerts-llm` | fastapi, CPU-only torch, sentence-transformers, e5-small weights baked in (`HF_HUB_OFFLINE=1`), google-genai, pgvector | IMG_LLM |
-| `kyiv-alerts-jobs` | evidently 0.7.23, feast 0.68.0, mlflow-skinny, scikit-learn, boto3: poller, drift job, hook, retrain | IMG_JOBS |
+| `kyiv-alerts-api` | fastapi, uvicorn, mlflow-skinny, scikit-learn 1.9.1, skops, psycopg2, prometheus-client | 207 MB |
+| `kyiv-alerts-llm` | fastapi, CPU-only torch, sentence-transformers, e5-small weights baked in (`HF_HUB_OFFLINE=1`), google-genai, pgvector | 676 MB (3.4 GB before the export filter dropped 21 CUDA / nvidia packages that the lock pulls in for torch) |
+| `kyiv-alerts-jobs` | evidently 0.7.23, feast 0.68.0, mlflow-skinny, scikit-learn, boto3: poller, drift job, hook, retrain | 308 MB |
 
 ### Running
 
@@ -589,7 +589,20 @@ Steps, each skipped when already done:
 9. Smoke requests to `/v1/predict/duration` and `/v1/ask`.
 10. `kubectl get pods,svc` and the elapsed time.
 
-BRINGUP
+Measured 2026-12-19 on the 16 GB M-series Mac (Docker Desktop 9 GB), all pods Ready and both smoke requests answered at the end of each run:
+
+| Start state | Time | Where it went |
+|---|---|---|
+| Docker restarted, compose and Minikube stopped, images not built for this commit | **492 s (8.2 min)** | compose up incl. the Airflow image rebuild 225 s; registry / index / Feast checks 15 s; `minikube start` 25 s; three images 162 s; deploy and rollouts 54 s; Airflow wiring + smoke 10 s |
+| Everything running, a new commit | **112 s** | compose check 50 s; images rebuilt from the layer cache in 4 s (only the commit label changes); rollouts 34 s; smoke 5 s |
+
+A clean clone also runs the bootstrap steps the script skipped here: the backfill (54 months at ~10 s each, so ~9 min), training (< 30 s) and the e5-small index (172 s in §7). Estimated from those parts, not timed end to end on an empty machine.
+
+```
+ML  /v1/predict/duration -> {'model': 'kyiv-m2-duration', 'version': '7', 'alias': 'champion', 'git_commit': 'faf540b', 'predictions': [{'p50_min': 42.7, 'p90_min': 195.7}]}
+LLM /v1/ask -> {'threat_type': 'drones', 'summary': 'Kyiv faces an ongoing threat from attack drones heading toward and maneuvering near the city, alongside potential ballistic threats.', 'cost_usd': 0.0012165, 'latency_s': 2.44}
+== [ 112s] done in 112 s
+```
 
 ### Lab 4: monitoring and alerts
 
@@ -599,38 +612,61 @@ Every M2 request row is logged to `monitoring.requests` with its features, predi
 
 **Threshold.** KS p < 0.01 on the watched feature, with ≥ 50 rows in the window. The consumer is a person in Kyiv planning around the P90 the poller stores at each alert start. A missed drift means wrong P90 bands until someone notices. A false page costs ten minutes of the on-call checklist and one retrain Job, and teaches people to ignore the channel. Measured on 2,000 resampled hold-out windows of 160 rows (the replay size): p < 0.01 gives 2.4% false alarms and catches the documented shift 94% of the time; p < 0.05 would quadruple false alarms (10.8%) for +5 points. With real traffic (~1.4 Kyiv alerts a day) the window would have to be ~30 days and detection would be lower; [design §6.6](docs/design.md#66-monitoring-and-alarms) has the whole table and that limit.
 
-**The documented shift** ([monitoring/replay.py](src/kyiv_alerts/monitoring/replay.py), `make replay`): hold-out alerts (2026-03 … 08) sent to `/v1/predict/duration`, 160 rows per 5-minute window, 8 rows per request. Two clean windows, then two shifted ones where 30% of rows get +2 on `oblasts_started_prev_5m`, as a feed that double-counts starts would. Every request is logged (`source` = `replay-clean` / `replay-shifted`). Run of 2026-12-03, 10:00–10:20 UTC:
+**The documented shift** ([monitoring/replay.py](src/kyiv_alerts/monitoring/replay.py), `make replay`): hold-out alerts (2026-03 … 08) sent to `/v1/predict/duration`, 160 rows per 5-minute window, 8 rows per request. Two clean windows, then two shifted ones where 30% of rows get +2 on `oblasts_started_prev_5m`, as a feed that double-counts starts would. Every request is logged (`source` = `replay-clean` / `replay-shifted`). Two runs, on two cluster starts:
 
-| Drift run (UTC) | Window | Rows | KS p, watched feature | Drifted share (all 12 columns) | Alarm |
-|---|---|---|---|---|---|
-| 10:05 | clean 1 | 152 | 0.834 | 0.50 | no |
-| 10:10 | clean 2 | 160 | 0.075 | 0.58 | no |
-| 10:15 | shifted 1 (45 of 160 rows shifted) | 160 | 1.6 × 10⁻⁵ | 0.67 | **`DriftWatchedFeature` firing 10:15:18** |
-| 10:20 | shifted 2 (49 of 160) | 152 | 2.6 × 10⁻⁵ | 0.67 | still firing (same alert, no second Job) |
+| Drift run (UTC) | Window (rows by source) | KS p, watched feature | Drifted share (12 columns) | Alarm |
+|---|---|---|---|---|
+| **2026-12-03** 10:05 | 152 clean | 0.834 | 0.50 | no |
+| 10:10 | 160 clean | 0.075 | 0.58 | no |
+| 10:15 | 160 shifted (45 rows moved) | 1.6 × 10⁻⁵ | 0.67 | **`DriftWatchedFeature` firing 10:15:18** |
+| 10:20 | 152 shifted (49 moved) | 2.6 × 10⁻⁵ | 0.67 | still firing (same alert, no second Job) |
+| **2026-12-19** 15:35 | 48 clean | — (< 50 rows: no verdict) | — | no |
+| 15:40 | 152 clean | 0.631 | 0.50 | no |
+| 15:45 | 112 clean + 40 shifted (~12 rows moved) | 0.674 | 0.50 | no |
+| 15:50 | 152 shifted | 3.1 × 10⁻⁸ | 0.67 | **`DriftWatchedFeature` firing 15:50:33** |
+| 15:55 | 136 shifted | 0.0036 | 0.50 | still firing |
 
-Quality on the labelled rows of the first clean window: P90 kept 91.4%, P90 pinball 16.4 (hold-out in Lab 2: 92.3%, 14.7). Latency during the replay: p50 254 ms, p95 323 ms at the client; 0.25 / 0.30 s at the server.
+The second replay started between two drift runs (15:33:34), so one window mixed clean and shifted rows; a dozen moved rows out of 152 are not enough to alarm, which is what the threshold table predicts. Rows per window come from `monitoring.requests`; p-values were recomputed for each run time with the job's own code (`drift.run`) and match the pushed values. Quality on the labelled replay rows stays where Lab 2 left it: P90 kept 90.8–93.4%, P90 pinball 12.9–16.7 (Lab 2 hold-out: 92.3%, 14.7).
 
-**Dashboard** (Grafana http://localhost:3000 after `make k8s-forward`, folder "kyiv-alerts", anonymous read-only):
+**Latency.** 2026-12-03: p50 254 ms, p95 323 ms at the client (0.25 / 0.30 s at the server). 2026-12-19: p50 580 ms, p95 1.35 s, and `ApiLatencyHigh` fired during the whole replay. Same image and model; the Mac was in macOS Low Power Mode, and M2's predict alone took 0.45–0.64 s inside the pod (0.2 s before). The latency alert did its job: it caught a slower node, not a code change.
 
-GRAFANA_SCREENSHOT
+**Dashboard** (Grafana http://localhost:3000 after `make k8s-forward`, folder "kyiv-alerts", anonymous read-only), the 2026-12-19 replay: the watched p-value crosses the 0.01 line at 15:50, the alarm reads DRIFT, the drifted share peaks at 67%, quality stays flat, the served models are M2 v7 and M1 v6 at the image commit, and the poller is fresh with an empty outbox.
+
+![Grafana: drift replay 2026-12-19 15:25-15:58 UTC](docs/screenshots/grafana_drift.png)
 
 **The alert reaches a person (Slack):**
 
-SLACK_SCREENSHOT
+<!-- slack screenshot -->
+Alertmanager's Slack receiver ([k8s/monitoring/alertmanager.yml](k8s/monitoring/alertmanager.yml)) posts «Тривога» when an alert fires and «Відбій» when it resolves (`send_resolved: true`); the webhook URL is read from the Secret built from `.env`. Screenshot of the channel: pending (the webhook URL is added to `.env` locally, never committed).
 
 ### Stretch: the alert retrains a challenger
 
 Alertmanager routes `DriftWatchedFeature` to Slack *and* to a webhook ([monitoring/hook.py](src/kyiv_alerts/monitoring/hook.py)). The hook creates a Kubernetes Job named after the alert fingerprint, using a ServiceAccount whose Role allows only `create` / `get` on `jobs`. A repeat of the same alert gets 409 and is ignored. The Job ([monitoring/retrain.py](src/kyiv_alerts/monitoring/retrain.py)) trains M2 on the training split plus the labelled requests of the last 6 hours, scores challenger and champion on the newest 30% of those requests (held out), and registers the result as **`challenger`**. It never touches `champion`.
 
 ```
+2026-12-03
 10:15:18  Prometheus  DriftWatchedFeature firing (p = 1.6e-5, 160 rows)
 10:15:28  drift-hook  alert DriftWatchedFeature ca87b8d10cd98048 -> created
 10:15:42  Job retrain-m2-ca87b8d10cd9 (17 s): registered kyiv-m2-duration v8 @challenger (champion untouched)
           v8 tags: trigger=alert, alert_fingerprint=ca87b8d10cd98048, git_commit=1583e72,
                    data_version=warehouse:features.m2_alert[train]+monitoring.requests[6h]@2026-12-03T10:15Z
+2026-12-19
+15:50:33  Prometheus  DriftWatchedFeature firing (p = 3.1e-8, 152 rows)
+15:50:43  drift-hook  alert DriftWatchedFeature ca87b8d10cd98048 -> created
+15:51:17  Job retrain-m2-ca87b8d10cd9 (38 s): registered kyiv-m2-duration v9 @challenger (champion untouched)
+          v9 tags: trigger=alert, git_commit=faf540b, n_eval=97 held-out alerts
 ```
 
-What on-call sees next: the first run scored v8 on the rows it had trained on (in-sample P90 pinball 11.8). That flattered it, so `retrain.py` now holds out the newest 30% of the window. On the same window the held-out comparison is a tie: challenger P90 pinball 16.53 vs champion 16.51, P90 kept 85.7% vs 84.7%. That is the "keep the champion" branch of the checklist in [design §5.5](docs/design.md#55-human-in-the-loop). The shifted rows carry inflated feature values with real labels, so a retrain on them cannot learn anything better.
+The fingerprint is the same both times (same alert labels); the first Job had been cleaned up by its 1-day TTL, so the second alert started a new one.
+
+What on-call sees next: the first run scored v8 on the rows it had trained on (in-sample P90 pinball 11.8). That flattered it, so `retrain.py` now holds out the newest 30% of the window. Held-out results:
+
+| Challenger | P90 pinball (challenger / champion) | P90 kept | Median P90 width | Decision (design §5.5) |
+|---|---|---|---|---|
+| v8 (2026-12-03 window, re-scored) | 16.53 / 16.51 | 85.7% / 84.7% | — | tie: keep the champion |
+| v9 (2026-12-19, 97 alerts) | 15.99 / 16.39 | **83.5%** / 85.6% | 90 / 115 min | better pinball with a narrower band, but P90 kept falls below the 85–95% target: keep the champion |
+
+The shifted rows carry inflated feature values with real labels, so a retrain on them cannot learn anything that holds; the checklist's P90-kept floor is what stops v9 from being promoted on pinball alone.
 
 ## 9. Lab 5: a bounded agent over the serving stack
 

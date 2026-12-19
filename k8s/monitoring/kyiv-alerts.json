@@ -74,7 +74,8 @@
       "drawStyle": "line",
       "lineInterpolation": "stepAfter"
      },
-     "min": 1e-05,
+     "unit": "sci",
+     "min": 1e-09,
      "max": 1
     },
     "overrides": [
@@ -326,7 +327,8 @@
       },
       "lineInterpolation": "stepAfter"
      },
-     "min": 1e-05,
+     "unit": "sci",
+     "min": 1e-13,
      "max": 1
     },
     "overrides": []

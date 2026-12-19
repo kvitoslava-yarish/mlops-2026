@@ -620,13 +620,16 @@ Lab 3 adds pgvector 0.8.7 and an LLM endpoint (hosted API **A**, no local GPU).
 | live M2 path: poll → outbox → prediction stored | ≤ 20 s poll + ~0.3 s | — | first run: 20 s more, because the drain compared the poll's clock with the database clock (fixed in `fa4a53a`) |
 | cold start to Ready | API 6 s, MLflow 6 s, LLM 17 s | — | API: both models from the in-cluster MLflow; LLM: torch import, encoder warm-up, index row count |
 | drift CronJob run | 6–10 s | — | Job duration including pod start; Evidently on ≤ 160 rows vs 1,413 |
-| alert → retrain Job → `challenger` registered | 24 s | — | 10:15:18 firing → 10:15:42 registered (the Job itself 17 s) |
+| alert → retrain Job → `challenger` registered | 24 s | — | 10:15:18 firing → 10:15:42 registered (the Job itself 17 s); 2026-12-19: 44 s (Job 38 s, Low Power Mode) |
+| same replay, 2026-12-19, macOS Low Power Mode on | 580 ms | 1.35 s | same image and model; M2 predict alone 0.45–0.64 s inside the pod. `ApiLatencyHigh` fired for the whole replay, as it should |
+| `make k8s-up` | 492 s from stopped, 112 s warm | — | from stopped: compose with the Airflow image rebuild 225 s, three images 162 s, rollouts 54 s; warm: a new commit rebuilds the images from cache in 4 s (README §8) |
+| `forecast_6h` DAG | 9.6 s | — | 2026-12-19 14:00Z issue: state → Feast push → M1 v6 via NodePort → 6 rows, `degraded = false` |
 
 The 200 ms API target from 4.2 does not hold for M2 with the monotone envelope. Its real budget is 60 s end to end, so the alert threshold is 500 ms (6.6). Shrinking the grid (coarser steps for `neighbours_*`) is the lever if a faster M2 is ever needed.
 
 ### 6.4 Security
 
-- **Secrets live only in `.env`** (git-ignored; `.env.example` holds local placeholders): alerts.in.ua token (`month_ago` back-fill and the live feed), MinIO keys, PostgreSQL passwords, Airflow JWT secret, `GEMINI_API_KEY`, `SLACK_WEBHOOK_URL`. On Minikube, [scripts/k8s_deploy.sh](../scripts/k8s_deploy.sh) builds the Secret `kyiv-alerts-secrets` from `.env` (`kubectl create secret --dry-run=client -o yaml | kubectl apply -f -`), so it is never written to disk or git. Pods read it as env vars by key; Alertmanager reads the Slack URL from a mounted file (`api_url_file`). A cloud secret manager would replace this in the cloud variant.
+- **Secrets live only in `.env`** (git-ignored; `.env.example` holds local placeholders): alerts.in.ua token (`month_ago` back-fill and the live feed), MinIO keys, PostgreSQL passwords, Airflow JWT secret and Fernet key (`make env` generates the Fernet key once; one key for all Airflow containers, or a task cannot decrypt a Variable the CLI wrote), `GEMINI_API_KEY`, `SLACK_WEBHOOK_URL`. On Minikube, [scripts/k8s_deploy.sh](../scripts/k8s_deploy.sh) builds the Secret `kyiv-alerts-secrets` from `.env` (`kubectl create secret --dry-run=client -o yaml | kubectl apply -f -`), so it is never written to disk or git. Pods read it as env vars by key; Alertmanager reads the Slack URL from a mounted file (`api_url_file`). A cloud secret manager would replace this in the cloud variant.
 - **DVC:** the remote is committed in `.dvc/config` (`s3://dvc`, endpoint only); credentials come from the environment (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, exported by the Makefile) and are never written to git.
 - **MLflow** serves artifacts through the tracking server (`--serve-artifacts`), so training clients need no object-store credentials; `--allowed-hosts` limits the Host header to localhost and the compose network.
 - **Ports bind to 127.0.0.1 only.** Airflow runs with `SIMPLE_AUTH_MANAGER_ALL_ADMINS` (no login) — acceptable on localhost, never on a shared network.
@@ -740,7 +743,7 @@ Retrieval makes each answer ~4× cheaper and shorter-tailed. A local model would
 | Compute | 0 (Minikube 5 GB / 4 CPUs; pod requests 2.6 Gi) | the EKS line above: 2 × t3.medium (4 GB each) fit the 2.6 Gi of requests with room for Airflow, ~135 USD / month incl. control plane |
 | Gemini | ~4.75 USD / month at one question every 10 min | same |
 | Alert-triggered retrain | ~17 s of one CPU per page | negligible on the same nodes |
-| Images | 0 (built inside Minikube) | ECR < 1 USD (api 207 MB, jobs 308 MB, llm ~1 GB after the CPU-only fix) |
+| Images | 0 (built inside Minikube) | ECR < 1 USD (api 207 MB, jobs 308 MB, llm 676 MB after the CPU-only fix, 3.4 GB before) |
 
 The cluster adds nothing new to the bill: everything fits the nodes already priced for Airflow and MLflow.
 
@@ -851,17 +854,19 @@ The cluster adds nothing new to the bill: everything fits the nodes already pric
 
 ### 7.3 Serving, monitoring and drift
 
-**What runs:** commit `fa4a53a`; images built at `1583e72` (serving code unchanged since) and the LLM / jobs images rebuilt with the CPU-only and retrain fixes (README §8). M1 v6 and M2 v7 serve as `champion`; M2 v8 is the alert-trained `challenger`.
+**What runs (2026-12-19):** images built at `faf540b` by `make k8s-up` (api 207 MB, llm 676 MB, jobs 308 MB). M1 v6 and M2 v7 serve as `champion`; M2 v9 is the latest alert-trained `challenger` (v8 from the first replay on 2026-12-03).
 
 | Evidence | Result | Where |
 |---|---|---|
 | Two services with health and predict endpoints, tagged with the commit | `/health` returns `git_commit`; ML service ready only with both models | README §8 |
 | Missing model | pod Running 0/1, readiness 503 with the registry error, EndpointSlice `ready=false`, old pod keeps serving | README §8 |
 | Promotion without rebuild | `champion` v7 → v6 → v7 via `make promote` + rollout restart; image tag unchanged | README §8 |
-| Drift replay | clean windows p = 0.83 / 0.075 (no alarm), shifted p = 1.6e-5 / 2.6e-5 (alarm) | README §8, 6.6 |
+| Drift replay, two runs | 2026-12-03: clean p = 0.83 / 0.075, shifted 1.6e-5 / 2.6e-5. 2026-12-19: clean 0.63, mixed (12 of 152 rows moved) 0.67, shifted 3.1e-8 / 0.0036. Alarm exactly on the shifted windows; Grafana screenshot | README §8, 6.6 |
 | Threshold | p < 0.01, ≥ 50 rows: 2.4% false alarms, 94% detection at 160 rows | 6.6 |
 | Alert → person | Slack via Alertmanager ("Тривога" / "Відбій") | README §8 |
-| Alert → action (stretch) | Job `retrain-m2-ca87b8d10cd9`, v8 `@challenger` 24 s after firing; held-out tie with the champion → keep champion | README §8, 5.5 |
+| Alert → action (stretch) | Job `retrain-m2-ca87b8d10cd9`: v8 `@challenger` 24 s after firing (held-out tie → keep champion); v9 44 s after firing (better pinball, but P90 kept 83.5% < 85% → keep champion) | README §8, 5.5 |
+| M1 consumer | `forecast_6h` 2026-12-19 14:00Z: 6 hourly P(start) from M1 v6 in the cluster, `degraded = false` | README §8 |
+| One-command bring-up | `make k8s-up`: 492 s from stopped, 112 s warm, all pods Ready, smoke requests answered | README §8 |
 | Live consumer | real Kyiv alert 2026-12-03 09:31 UTC → P50 54 min / P90 133 min stored by the poller | README §8 |
 | Latency, cold start | 6.3 table | 6.3 |
 
@@ -870,8 +875,9 @@ The cluster adds nothing new to the bill: everything fits the nodes already pric
 - OpenMP oversubscription made a 1-ms tree model take seconds.
 - torch's CPU wheel still pulled 4.2 GB of CUDA packages through the lock file.
 - The first challenger was scored in-sample.
+- Airflow containers each generated their own Fernet key, so `forecast_6h` silently fell back to the baseline: the task could not decrypt the API URL Variable.
 
-All four are fixed, and each is in the commit history with its measured effect.
+All five are fixed, and each is in the commit history with its measured effect.
 
 ### 7.4 Milestones
 
